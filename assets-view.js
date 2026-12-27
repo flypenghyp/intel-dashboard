@@ -69,7 +69,7 @@
       return '<tr data-id="' + I.esc(it.id) + '">' +
         '<td>#' + it.hotspot + '</td>' +
         '<td>' + I.esc(I.domainName(it.domain)) + '</td>' +
-        '<td>' + I.esc(I.displayTitle(it)) + '</td>' +
+        '<td>' + I.translationBadge(it) + ' ' + I.esc(I.displayTitle(it)) + '</td>' +
         '<td>' + I.esc((it.financial_assets || []).slice(0, 4).join('、')) + '</td>' +
         '<td>' + I.esc((it.ai_analysis && it.ai_analysis.direction) || '—') + '</td>' +
         '<td><a href="index.html?event=' + encodeURIComponent(it.id) + '">' + I.t('mapHotspot') + '</a></td>' +

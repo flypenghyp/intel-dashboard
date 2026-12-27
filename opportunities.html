@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 创业机会 · 全球态势感知</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%2322d3ee'/></svg>">
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="dot-live"></span>
+    <div>
+      <h1 data-i18n="brand">全球态势感知</h1>
+      <div class="sub" data-i18n="navOpps">AI 创业机会</div>
+    </div>
+  </div>
+  <nav class="nav" data-intel-nav></nav>
+  <div class="tools">
+    <span class="fresh-stamp" id="freshStamp">—</span>
+    <span class="lang-switch" id="langSwitch"></span>
+    <span class="badge perm" id="trBadge">译文</span>
+    <button class="btn" id="origBtn" type="button">原文</button>
+    <button class="btn" id="themeBtn" type="button">浅色</button>
+    <button class="btn primary" id="refreshBtn" type="button">立即刷新</button>
+  </div>
+</header>
+<div class="status-bar" id="statusBar">正在连接 intel-feeds…</div>
+
+<div class="wrap">
+  <div class="disclaimer"><b data-i18n="disclaimerTitle">非投资建议。</b><span data-i18n="oppDisclaimer">本页汇总公开融资信号与社区项目，仅供研究参考，不构成投资建议。</span></div>
+
+  <div class="hero">
+    <div>
+      <h2 data-i18n="oppSection1">本季 AI 创业机会洞察</h2>
+      <div class="hint" data-i18n="oppSection1Hint">DeepSeek AI 交叉研判 · 投资巨头信号 × 社区验证</div>
+    </div>
+  </div>
+  <div class="opp-grid" id="oppGrid"><div class="hint" data-i18n="oppLoading">正在加载创业机会…</div></div>
+
+  <div class="hero">
+    <div>
+      <h2 data-i18n="oppSection2">投资巨头季度风向</h2>
+      <div class="hint" data-i18n="oppSection2Hint">VC Giants & Funding Radar</div>
+    </div>
+  </div>
+  <div class="platform-bar" id="vcFilters"></div>
+  <div class="opp-grid" id="vcGrid"></div>
+
+  <div class="hero">
+    <div>
+      <h2 data-i18n="oppSection3">各大平台与社区新项目雷达</h2>
+      <div class="hint" data-i18n="oppSection3Hint">GitHub / Show HN / Hugging Face / Product Hunt</div>
+    </div>
+  </div>
+  <div class="platform-bar" id="platformFilters"></div>
+  <div class="opp-grid" id="launchGrid"></div>
+</div>
+<div class="footer-note" data-i18n="footer">数据每 10 分钟自动刷新 · 优先 GitHub Raw · 非投资建议</div>
+
+<script src="snapshot-data.js"></script>
+<script src="intel-core.js"></script>
+<script src="opportunities-view.js"></script>
+</body>
+</html>

@@ -29,7 +29,7 @@
       return '<article class="item ' + (it.domain === 'cyber' ? 'cyber' : '') + '" data-id="' + I.esc(it.id) + '">' +
         '<div class="it-top"><span class="tag">#' + it.hotspot + '</span><span class="tag">' +
         I.esc(I.domainName(it.domain)) + '</span><span>' + I.esc(it.source_name) +
-        '</span><span>' + I.esc(I.ago(it.published_at)) + '</span></div>' +
+        '</span><span>' + I.esc(I.ago(it.published_at)) + '</span>' + I.translationBadge(it) + '</div>' +
         '<div class="it-title">' + I.esc(I.displayTitle(it)) + '</div>' +
         '<div class="it-sum">' + I.esc((I.displaySummary(it) || '').slice(0, 160)) + '</div></article>';
     }).join('') || '<div class="hint">' + I.t('emptyDomain') + '</div>';
