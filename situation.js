@@ -176,7 +176,7 @@
       '<div class="it-top"><span class="tag">#' + it.hotspot + '</span>' +
       '<span class="tag">' + I.esc(I.domainName(it.domain)) + '</span>' +
       '<span class="tag">' + I.esc(it.signal_level) + '</span>' +
-      '<span>' + I.esc(it.source_name) + '</span><span>' + I.esc(I.ago(it.published_at)) + '</span>' + ret + '</div>' +
+      '<span>' + I.esc(it.source_name) + '</span><span>' + I.esc(I.ago(it.published_at)) + '</span>' + I.translationBadge(it) + ret + '</div>' +
       '<div class="it-title">' + I.esc(I.displayTitle(it)) + '</div>' +
       '<div class="it-sum">' + I.esc((I.displaySummary(it) || '').slice(0, 140)) + '</div>' +
       '</article>';

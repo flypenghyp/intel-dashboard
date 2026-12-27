@@ -7,6 +7,7 @@
 - `index.html`：全球态势地图（内联 SVG 矢量底图，无外部瓦片）
 - `assets.html`：金融市场影响与传导研判
 - `domains.html`：九大领域浏览
+- `opportunities.html`：AI 创业机会
 
 数据每 10 分钟从 `flypenghyp/intel-feeds` 拉取：
 
