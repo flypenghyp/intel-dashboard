@@ -12,20 +12,24 @@
   <div class="brand">
     <span class="dot-live"></span>
     <div>
-      <h1>全球态势感知</h1>
-      <div class="sub">九大领域浏览</div>
+      <h1 data-i18n="brand">全球态势感知</h1>
+      <div class="sub" data-i18n="navDomains">九大领域浏览</div>
     </div>
   </div>
   <nav class="nav" data-intel-nav></nav>
   <div class="tools">
+    <span class="fresh-stamp" id="freshStamp">—</span>
+    <span class="lang-switch" id="langSwitch"></span>
+    <button class="btn" id="origBtn" type="button">原文</button>
     <button class="btn" id="themeBtn" type="button">浅色</button>
     <button class="btn primary" id="refreshBtn" type="button">立即刷新</button>
   </div>
 </header>
 <div class="status-bar" id="statusBar">正在连接 intel-feeds…</div>
 <div class="wrap">
+  <div id="sourceFilterBar" class="filter-bar hidden"></div>
   <div class="domain-grid" id="domainGrid"></div>
-  <div class="feed-head"><span>领域情报</span><span id="domainCount"></span></div>
+  <div class="feed-head"><span data-i18n="domainFeed">领域情报</span><span id="domainCount"></span></div>
   <div class="feed" id="feed"></div>
 </div>
 <div id="modal" class="modal hidden"></div>

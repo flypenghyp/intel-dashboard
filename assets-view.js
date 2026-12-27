@@ -48,31 +48,31 @@
     var items = allItems();
     host.innerHTML = I.ASSET_GROUPS.map(function (g, idx) {
       var linked = items.filter(function (it) { return matchGroup(it, g); });
-      var top = linked.slice(0, 3).map(function (it) { return '#' + it.hotspot + ' ' + (it.title_zh || it.title); }).join('； ');
+      var top = linked.slice(0, 3).map(function (it) { return '#' + it.hotspot + ' ' + I.displayTitle(it); }).join('； ');
       return '<article class="asset-card' + (idx === 0 ? ' featured' : '') + (ui.group === g.id ? ' on' : '') + '" data-group="' + g.id + '">' +
-        '<h3>' + I.esc(g.zh) + '</h3>' +
+        '<h3>' + I.esc(I.t('asset_' + g.id) !== ('asset_' + g.id) ? I.t('asset_' + g.id) : g.zh) + '</h3>' +
         '<div class="n">' + linked.length + '</div>' +
-        '<div class="hint">关联实时/时间链事件</div>' +
-        '<div class="evs">' + I.esc(top || '暂无关联事件') + '</div>' +
+        '<div class="hint">' + I.t('linkedEvents') + '</div>' +
+        '<div class="evs">' + I.esc(top || I.t('noLinked')) + '</div>' +
         '</article>';
     }).join('');
   }
 
   function renderMatrix(items) {
     var host = I.$('matrixBody');
-    I.$('matrixCount').textContent = '显示 ' + Math.min(250, items.length) + ' / ' + items.length + ' 条传导';
+    I.$('matrixCount').textContent = I.t('showing') + ' ' + Math.min(250, items.length) + ' / ' + items.length + ' ' + I.t('transmissions');
     if (!items.length) {
-      host.innerHTML = '<tr><td colspan="6" class="hint">没有符合筛选的传导记录。</td></tr>';
+      host.innerHTML = '<tr><td colspan="6" class="hint">' + I.t('emptyMatrix') + '</td></tr>';
       return;
     }
     host.innerHTML = items.slice(0, 250).map(function (it) {
       return '<tr data-id="' + I.esc(it.id) + '">' +
         '<td>#' + it.hotspot + '</td>' +
-        '<td>' + I.esc((I.DOMAIN_MAP[it.domain] || {}).zh || it.domain) + '</td>' +
-        '<td>' + I.esc(it.title_zh || it.title) + '</td>' +
+        '<td>' + I.esc(I.domainName(it.domain)) + '</td>' +
+        '<td>' + I.esc(I.displayTitle(it)) + '</td>' +
         '<td>' + I.esc((it.financial_assets || []).slice(0, 4).join('、')) + '</td>' +
         '<td>' + I.esc((it.ai_analysis && it.ai_analysis.direction) || '—') + '</td>' +
-        '<td><a href="index.html?event=' + encodeURIComponent(it.id) + '">地图热点</a></td>' +
+        '<td><a href="index.html?event=' + encodeURIComponent(it.id) + '">' + I.t('mapHotspot') + '</a></td>' +
         '</tr>';
     }).join('');
   }
@@ -81,6 +81,8 @@
     I.renderStatusBar(I.$('statusBar'));
     renderCards();
     renderMatrix(filtered());
+    I.fillNav('assets.html');
+    I.applyI18n();
   }
 
   function openItem(it) {
@@ -95,6 +97,7 @@
 
   function boot() {
     I.initTheme();
+    I.bootChrome();
     I.fillNav('assets.html');
     modal = I.bindModal(I.$('modal'), function () {
       try {
@@ -104,7 +107,6 @@
         history.replaceState(null, '', u.pathname + (q ? '?' + q : ''));
       } catch (e) {}
     });
-    I.$('refreshBtn').addEventListener('click', function () { I.loadAll(); });
     I.syncThemeBtn(I.$('themeBtn'));
     I.$('themeBtn').addEventListener('click', function () {
       I.toggleTheme();
@@ -124,8 +126,8 @@
       openItem(I.findById(tr.getAttribute('data-id')));
     });
     var sel = I.$('domainFilter');
-    sel.innerHTML = '<option value="all">全部领域</option>' + I.DOMAINS.map(function (d) {
-      return '<option value="' + d.id + '">' + d.zh + '</option>';
+    sel.innerHTML = '<option value="all">' + I.t('allDomains') + '</option>' + I.DOMAINS.map(function (d) {
+      return '<option value="' + d.id + '">' + I.domainName(d.id) + '</option>';
     }).join('');
     I.onUpdate(function () {
       renderAll();

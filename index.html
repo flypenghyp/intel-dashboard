@@ -12,12 +12,15 @@
   <div class="brand">
     <span class="dot-live"></span>
     <div>
-      <h1>全球态势感知</h1>
-      <div class="sub">视角一 · 全球态势地图 · 零外部瓦片</div>
+      <h1 data-i18n="brand">全球态势感知</h1>
+      <div class="sub" data-i18n="navMap">视角一 · 全球态势地图</div>
     </div>
   </div>
   <nav class="nav" data-intel-nav></nav>
   <div class="tools">
+    <span class="fresh-stamp" id="freshStamp">—</span>
+    <span class="lang-switch" id="langSwitch"></span>
+    <button class="btn" id="origBtn" type="button">原文</button>
     <button class="btn" id="themeBtn" type="button">浅色</button>
     <button class="btn primary" id="refreshBtn" type="button">立即刷新</button>
   </div>
@@ -26,85 +29,86 @@
 
 <main class="layout">
   <aside class="panel left">
-    <div class="p-title">数据视图</div>
+    <div class="p-title" data-i18n="viewLatest">数据视图</div>
     <div class="chips">
-      <button class="chip active" id="viewLatest" type="button">实时情报流 (latest)</button>
-      <button class="chip" id="viewTimeline" type="button">永久数据时间链 (timeline)</button>
+      <button class="chip active" id="viewLatest" type="button" data-i18n="viewLatest">实时情报流 (latest)</button>
+      <button class="chip" id="viewTimeline" type="button" data-i18n="viewTimeline">永久数据时间链 (timeline)</button>
     </div>
-    <div class="p-title">九大领域</div>
+    <div class="p-title" data-i18n="domains">九大领域</div>
     <div class="chips" id="domainChips">
-      <button class="chip active" data-domain="all" type="button">全部</button>
-      <button class="chip" data-domain="cyber" type="button">网络安全</button>
-      <button class="chip" data-domain="military" type="button">军事冲突</button>
-      <button class="chip" data-domain="ai" type="button">AI</button>
-      <button class="chip" data-domain="tech" type="button">科技</button>
-      <button class="chip" data-domain="finance" type="button">金融</button>
-      <button class="chip" data-domain="resources" type="button">资源</button>
-      <button class="chip" data-domain="weather" type="button">天气</button>
-      <button class="chip" data-domain="trade" type="button">外贸</button>
-      <button class="chip" data-domain="supply" type="button">供应链</button>
+      <button class="chip active" data-domain="all" type="button" data-i18n="all">全部</button>
+      <button class="chip" data-domain="cyber" type="button" data-i18n="domain_cyber">网络安全</button>
+      <button class="chip" data-domain="military" type="button" data-i18n="domain_military">军事冲突</button>
+      <button class="chip" data-domain="ai" type="button" data-i18n="domain_ai">AI</button>
+      <button class="chip" data-domain="tech" type="button" data-i18n="domain_tech">科技</button>
+      <button class="chip" data-domain="finance" type="button" data-i18n="domain_finance">金融</button>
+      <button class="chip" data-domain="resources" type="button" data-i18n="domain_resources">资源</button>
+      <button class="chip" data-domain="weather" type="button" data-i18n="domain_weather">天气</button>
+      <button class="chip" data-domain="trade" type="button" data-i18n="domain_trade">外贸</button>
+      <button class="chip" data-domain="supply" type="button" data-i18n="domain_supply">供应链</button>
     </div>
-    <div class="p-title">区域</div>
+    <div class="p-title" data-i18n="region">区域</div>
     <div class="chips" id="regionChips">
-      <button class="chip active" data-region="all" type="button">全球</button>
-      <button class="chip" data-region="mideast" type="button">中东与红海</button>
-      <button class="chip" data-region="eastasia" type="button">东亚与印太</button>
-      <button class="chip" data-region="europe" type="button">欧洲与俄乌</button>
-      <button class="chip" data-region="namerica" type="button">北美</button>
-      <button class="chip" data-region="latam_africa" type="button">拉美与非洲</button>
-      <button class="chip" data-region="oceania" type="button">大洋洲</button>
+      <button class="chip active" data-region="all" type="button" data-i18n="region_all">全球</button>
+      <button class="chip" data-region="mideast" type="button" data-i18n="region_mideast">中东与红海</button>
+      <button class="chip" data-region="eastasia" type="button" data-i18n="region_eastasia">东亚与印太</button>
+      <button class="chip" data-region="europe" type="button" data-i18n="region_europe">欧洲与俄乌</button>
+      <button class="chip" data-region="namerica" type="button" data-i18n="region_namerica">北美</button>
+      <button class="chip" data-region="latam_africa" type="button" data-i18n="region_latam_africa">拉美与非洲</button>
+      <button class="chip" data-region="oceania" type="button" data-i18n="region_oceania">大洋洲</button>
     </div>
-    <div class="p-title">信号级别</div>
+    <div class="p-title" data-i18n="signal">信号级别</div>
     <div class="chips" id="signalChips">
-      <button class="chip active" data-signal="all" type="button">全部</button>
-      <button class="chip" data-signal="high" type="button">高优</button>
-      <button class="chip" data-signal="medium" type="button">中</button>
-      <button class="chip" data-signal="normal" type="button">常规</button>
+      <button class="chip active" data-signal="all" type="button" data-i18n="all">全部</button>
+      <button class="chip" data-signal="high" type="button" data-i18n="signal_high">高优</button>
+      <button class="chip" data-signal="medium" type="button" data-i18n="signal_medium">中</button>
+      <button class="chip" data-signal="normal" type="button" data-i18n="signal_normal">常规</button>
     </div>
-    <div class="p-title">关键词</div>
-    <input id="q" class="search" placeholder="标题 / 地点 / 资产">
-    <p class="hint">地图使用内联 SVG 矢量底图，不加载 Leaflet / OSM 瓦片。字段缺失时由前端推断领域、坐标与金融链接。</p>
+    <div class="p-title" data-i18n="keyword">关键词</div>
+    <input id="q" class="search" data-i18n-placeholder="searchPh" placeholder="标题 / 地点 / 资产">
+    <div id="sourceFilterBar" class="filter-bar hidden"></div>
+    <p class="hint" data-i18n="mapHint">地图使用内联 SVG 矢量底图，不加载外部瓦片。</p>
   </aside>
 
   <section class="panel center">
     <div class="map-wrap">
       <div class="map-head">
-        <span id="viewLabel">实时情报流 (latest)</span>
+        <span id="viewLabel" data-i18n="viewLatest">实时情报流 (latest)</span>
         <span class="legend">
-          <span><i class="lg cyber"></i>网络安全</span>
-          <span><i class="lg military"></i>军事冲突</span>
-          <span><i class="lg high"></i>高优信号</span>
-          <span><i class="lg other"></i>其他领域</span>
+          <span><i class="lg cyber"></i><span data-i18n="domain_cyber">网络安全</span></span>
+          <span><i class="lg military"></i><span data-i18n="domain_military">军事冲突</span></span>
+          <span><i class="lg high"></i><span data-i18n="highSignal">高优信号</span></span>
+          <span><i class="lg other"></i><span data-i18n="otherDomains">其他领域</span></span>
         </span>
       </div>
       <div class="zoom-bar">
-        <span>区域缩放</span>
+        <span data-i18n="zoom">区域缩放</span>
         <div class="chips" id="zoomChips">
-          <button class="chip active" data-zoom="all" type="button">全球</button>
-          <button class="chip" data-zoom="mideast" type="button">中东与红海</button>
-          <button class="chip" data-zoom="eastasia" type="button">东亚与印太</button>
-          <button class="chip" data-zoom="europe" type="button">欧洲与俄乌</button>
-          <button class="chip" data-zoom="namerica" type="button">北美</button>
-          <button class="chip" data-zoom="latam_africa" type="button">拉美与非洲</button>
-          <button class="chip" data-zoom="oceania" type="button">大洋洲</button>
+          <button class="chip active" data-zoom="all" type="button" data-i18n="region_all">全球</button>
+          <button class="chip" data-zoom="mideast" type="button" data-i18n="region_mideast">中东与红海</button>
+          <button class="chip" data-zoom="eastasia" type="button" data-i18n="region_eastasia">东亚与印太</button>
+          <button class="chip" data-zoom="europe" type="button" data-i18n="region_europe">欧洲与俄乌</button>
+          <button class="chip" data-zoom="namerica" type="button" data-i18n="region_namerica">北美</button>
+          <button class="chip" data-zoom="latam_africa" type="button" data-i18n="region_latam_africa">拉美与非洲</button>
+          <button class="chip" data-zoom="oceania" type="button" data-i18n="region_oceania">大洋洲</button>
         </div>
       </div>
       <svg id="map" viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet" role="img" aria-label="全球态势矢量地图"></svg>
     </div>
     <div class="feed-head">
-      <span>情报流</span>
+      <span data-i18n="feed">情报流</span>
       <span id="feedCount"></span>
     </div>
     <div class="feed" id="feed"></div>
   </section>
 
   <aside class="panel right">
-    <div class="p-title">时间链节点</div>
-    <p class="hint">常规条目显示 180 天到期日；时间链条目显示「永久保留」。</p>
+    <div class="p-title" data-i18n="timelineNodes">时间链节点</div>
+    <p class="hint" data-i18n="timelineHint">常规条目显示 180 天到期日；时间链条目显示「永久保留」。</p>
     <div class="timeline" id="timeline"></div>
   </aside>
 </main>
-<div class="footer-note">数据每 10 分钟自动刷新 · 优先 jsDelivr，失败回退 GitHub Raw 与本地快照 · 非投资建议</div>
+<div class="footer-note" data-i18n="footer">数据每 10 分钟自动刷新 · 优先 GitHub Raw · 非投资建议</div>
 <div id="modal" class="modal hidden"></div>
 
 <script src="world_map.js"></script>
