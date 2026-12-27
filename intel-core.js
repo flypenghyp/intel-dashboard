@@ -499,27 +499,55 @@
   var cachedSha = '';
   function githubSha() {
     if (cachedSha) return Promise.resolve(cachedSha);
-    return fetchJson(withTs(GH_COMMIT), 8000).then(function (j) {
+    return fetchJson(withTs(GH_COMMIT), 2500).then(function (j) {
       cachedSha = (j && j.sha) || '';
       if (!cachedSha) throw new Error('no sha');
       return cachedSha;
     });
   }
 
-  function loadOne(file) {
-    return fetchJson(withTs(RAW + file)).then(function (j) {
-      return { data: j, source: 'GitHub Raw' };
-    }).catch(function () {
-      return githubSha().then(function (sha) {
-        return fetchJson('https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@' + sha + '/data/' + file).then(function (j) {
-          return { data: j, source: 'jsDelivr@' + sha.slice(0, 7) };
+  function stampOf(data) {
+    var t = data && data.generated_at ? Date.parse(data.generated_at) : 0;
+    return isNaN(t) ? 0 : t;
+  }
+
+  function raceFreshest(tasks) {
+    return new Promise(function (resolve, reject) {
+      var pending = tasks.length;
+      var best = null;
+      var grace = null;
+      function finish() {
+        if (best) resolve(best);
+        else reject(new Error('all sources failed'));
+      }
+      tasks.forEach(function (task) {
+        task.then(function (res) {
+          if (!best || stampOf(res.data) > stampOf(best.data)) best = res;
+          if (!grace) grace = setTimeout(finish, 700);
+        }).catch(function () {}).then(function () {
+          pending--;
+          if (pending === 0) {
+            if (grace) clearTimeout(grace);
+            finish();
+          }
         });
       });
-    }).catch(function () {
-      return fetchJson(withTs(CDN_MAIN + file)).then(function (j) {
-        return { data: j, source: 'jsDelivr@main' };
+    });
+  }
+
+  function loadOne(file) {
+    var raw = fetchJson(withTs(RAW + file), 3500).then(function (j) {
+      return { data: j, source: 'GitHub Raw' };
+    });
+    var cdn = fetchJson(withTs(CDN_MAIN + file), 5000).then(function (j) {
+      return { data: j, source: 'jsDelivr@main' };
+    });
+    var pinned = githubSha().then(function (sha) {
+      return fetchJson('https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@' + sha + '/data/' + file, 5000).then(function (j) {
+        return { data: j, source: 'jsDelivr@' + sha.slice(0, 7) };
       });
     });
+    return raceFreshest([raw, cdn, pinned]);
   }
 
   function snapshotBundle() {
@@ -572,6 +600,7 @@
       cachedSha = '';
     }
     state.status.mode = 'refreshing';
+    emit();
     var latestP = loadOne('latest.json').catch(function () { return null; });
     var timelineP = loadOne('timeline.json').catch(function () { return null; });
     return Promise.all([latestP, timelineP]).then(function (pair) {
@@ -601,6 +630,7 @@
       forceNonce = 0;
       emit();
       scheduleTranslate();
+      state.refreshOk = !!(latestSrc && latestSrc.data);
       return state;
     }).catch(function (err) {
       var snap = snapshotBundle();
@@ -616,6 +646,7 @@
       forceNonce = 0;
       state.status.error = String(err && err.message || err);
       emit();
+      state.refreshOk = false;
       return state;
     });
   }
@@ -871,6 +902,7 @@
     loadOpportunities: loadOpportunities,
     applyI18n: applyI18n,
     bootChrome: bootChrome,
+    setRefreshHandler: setRefreshHandler,
     openSourcesPanel: openSourcesPanel,
     onUpdate: function (fn) { state.listeners.push(fn); }
   };
@@ -900,7 +932,7 @@
   var I18N = {
     'zh-CN': {
       brand: '全球态势感知', navMap: '视角一 · 全球态势地图', navAssets: '视角二 · 金融市场影响与传导研判',
-      navDomains: '九大领域', navOpps: 'AI 创业机会', navSources: '多源信源 / Sources', refresh: '立即刷新', themeLight: '浅色', themeDark: '深色',
+      navDomains: '九大领域', navOpps: 'AI 创业机会', navSources: '多源信源 / Sources', refresh: '立即刷新', refreshing: '刷新中...', refreshed: '已刷新', refreshFailed: '刷新失败，已保留当前数据', themeLight: '浅色', themeDark: '深色',
       badgeTranslated: '译文', badgeOriginal: '原文', badgePending: '待译',
       generated: '生成', freshness: '新鲜度', liveItems: '实时条目', timelineItems: '永久时间链',
       justNow: '刚刚', minutesAgo: ' 分钟前', hoursAgo: ' 小时前', daysAgo: ' 天前',
@@ -975,7 +1007,7 @@
     },
     en: {
       brand: 'Global Situation Room', navMap: 'View 1 · Global Situation Map', navAssets: 'View 2 · Financial Market Impact',
-      navDomains: 'Nine Domains', navOpps: 'AI Startup Opportunities', navSources: 'Sources', refresh: 'Refresh now', themeLight: 'Light', themeDark: 'Dark',
+      navDomains: 'Nine Domains', navOpps: 'AI Startup Opportunities', navSources: 'Sources', refresh: 'Refresh now', refreshing: 'Refreshing...', refreshed: 'Refreshed', refreshFailed: 'Refresh failed; keeping current data', themeLight: 'Light', themeDark: 'Dark',
       badgeTranslated: 'Translated', badgeOriginal: 'Original', badgePending: 'Pending',
       generated: 'Generated', freshness: 'Age', liveItems: 'Live items', timelineItems: 'Permanent timeline',
       justNow: 'just now', minutesAgo: ' min ago', hoursAgo: ' h ago', daysAgo: ' d ago',
@@ -1152,7 +1184,7 @@
       el.setAttribute('title', t(el.getAttribute('data-i18n-title')));
     });
     var refresh = document.getElementById('refreshBtn');
-    if (refresh) refresh.textContent = t('refresh');
+    if (refresh && !refresh.disabled) refresh.textContent = t('refresh');
     var theme = document.getElementById('themeBtn');
     if (theme) syncThemeBtn(theme);
     var orig = document.getElementById('origBtn');
@@ -1270,6 +1302,12 @@
   }
 
   var trQueue = [], trActive = 0, trStopped = false;
+  try { trStopped = sessionStorage.getItem('intel_tr_stopped') === '1'; } catch (e) {}
+  function stopTranslators() {
+    trStopped = true;
+    trQueue = [];
+    try { sessionStorage.setItem('intel_tr_stopped', '1'); } catch (e) {}
+  }
   function googleTranslate(text, lang) {
     var tl = lang === 'zh-CN' ? 'zh-CN' : (lang === 'zh-TW' ? 'zh-TW' : lang);
     var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
@@ -1299,8 +1337,7 @@
     var first = (lang === 'zh-CN') ? myMemoryTranslate(text, lang) : googleTranslate(text, lang);
     var second = (lang === 'zh-CN') ? function () { return googleTranslate(text, lang); } : function () { return myMemoryTranslate(text, lang); };
     return first.catch(function () { return second(); }).catch(function () {
-      trStopped = true;
-      trQueue = [];
+      stopTranslators();
       return text;
     });
   }
@@ -1475,6 +1512,63 @@
     host.classList.remove('hidden');
   }
 
+  var refreshHandler = null;
+  function setRefreshHandler(fn) { refreshHandler = fn; }
+
+  function showToast(msg, bad) {
+    var el = document.getElementById('refreshToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'refreshToast';
+      el.className = 'refresh-toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.toggle('bad', !!bad);
+    el.classList.add('show');
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(function () { el.classList.remove('show'); }, 3000);
+  }
+
+  function refreshFeedbackTime() {
+    var stamp = '';
+    if (document.body && document.body.getAttribute('data-page') === 'opportunities') {
+      var oppStamp = (document.getElementById('freshStamp') || {}).textContent || '';
+      return oppStamp ? (t('refreshed') + ' · ' + oppStamp) : t('refreshed');
+    }
+    var generated = state.latest && state.latest.generated_at;
+    if (!generated) return stamp;
+    var d = parseT(generated);
+    var hhmm = d ? d.toLocaleTimeString(i18n.lang || undefined, { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    return t('refreshed') + ' · ' + t('generated') + ' ' + hhmm + ' (' + ago(generated) + ')';
+  }
+
+  function runManualRefresh() {
+    var btn = document.getElementById('refreshBtn');
+    if (btn && btn.disabled) return;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = t('refreshing');
+    }
+    state.status.mode = 'refreshing';
+    emit();
+    var job = refreshHandler ? refreshHandler() : loadAll({ force: true });
+    Promise.resolve(job).then(function (res) {
+      var failed = !res || res.ok === false || res.refreshOk === false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = t('refresh');
+      }
+      showToast(failed ? t('refreshFailed') : refreshFeedbackTime(), failed);
+    }).catch(function () {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = t('refresh');
+      }
+      showToast(t('refreshFailed'), true);
+    });
+  }
+
   function bootChrome() {
     var orig = document.getElementById('origBtn');
     if (orig && !orig._bound) {
@@ -1484,7 +1578,7 @@
     var refresh = document.getElementById('refreshBtn');
     if (refresh && !refresh._forceBound) {
       refresh._forceBound = true;
-      refresh.addEventListener('click', function () { loadAll({ force: true }); });
+      refresh.addEventListener('click', runManualRefresh);
     }
     applyI18n();
     renderLangBadge();
