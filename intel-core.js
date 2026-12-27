@@ -3,6 +3,8 @@
   'use strict';
 
   var CDN_MAIN = 'https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@main/data/';
+  var CDN_FASTLY = 'https://fastly.jsdelivr.net/gh/flypenghyp/intel-feeds@main/data/';
+  var CDN_GCORE = 'https://gcore.jsdelivr.net/gh/flypenghyp/intel-feeds@main/data/';
   var RAW = 'https://raw.githubusercontent.com/flypenghyp/intel-feeds/main/data/';
   var GH_COMMIT = 'https://api.github.com/repos/flypenghyp/intel-feeds/commits/main';
   var REFRESH_MS = 10 * 60 * 1000;
@@ -499,7 +501,7 @@
   var cachedSha = '';
   function githubSha() {
     if (cachedSha) return Promise.resolve(cachedSha);
-    return fetchJson(withTs(GH_COMMIT), 2500).then(function (j) {
+    return fetchJson(withTs(GH_COMMIT), 4000).then(function (j) {
       cachedSha = (j && j.sha) || '';
       if (!cachedSha) throw new Error('no sha');
       return cachedSha;
@@ -536,18 +538,21 @@
   }
 
   function loadOne(file) {
-    var raw = fetchJson(withTs(RAW + file), 3500).then(function (j) {
-      return { data: j, source: 'GitHub Raw' };
-    });
-    var cdn = fetchJson(withTs(CDN_MAIN + file), 5000).then(function (j) {
-      return { data: j, source: 'jsDelivr@main' };
-    });
+    function from(base, timeoutMs, source) {
+      return fetchJson(withTs(base + file), timeoutMs).then(function (j) {
+        return { data: j, source: source };
+      });
+    }
+    var fastly = from(CDN_FASTLY, 15000, 'jsDelivr Fastly');
+    var gcore = from(CDN_GCORE, 15000, 'jsDelivr Gcore');
+    var cdn = from(CDN_MAIN, 15000, 'jsDelivr@main');
+    var raw = from(RAW, 6000, 'GitHub Raw');
     var pinned = githubSha().then(function (sha) {
-      return fetchJson('https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@' + sha + '/data/' + file, 5000).then(function (j) {
+      return fetchJson(withTs('https://fastly.jsdelivr.net/gh/flypenghyp/intel-feeds@' + sha + '/data/' + file), 15000).then(function (j) {
         return { data: j, source: 'jsDelivr@' + sha.slice(0, 7) };
       });
     });
-    return raceFreshest([raw, cdn, pinned]);
+    return raceFreshest([fastly, gcore, cdn, raw, pinned]);
   }
 
   function snapshotBundle() {
