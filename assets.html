@@ -12,12 +12,15 @@
   <div class="brand">
     <span class="dot-live"></span>
     <div>
-      <h1>全球态势感知</h1>
-      <div class="sub">视角二 · 金融市场影响与传导研判</div>
+      <h1 data-i18n="brand">全球态势感知</h1>
+      <div class="sub" data-i18n="navAssets">视角二 · 金融市场影响与传导研判</div>
     </div>
   </div>
   <nav class="nav" data-intel-nav></nav>
   <div class="tools">
+    <span class="fresh-stamp" id="freshStamp">—</span>
+    <span class="lang-switch" id="langSwitch"></span>
+    <button class="btn" id="origBtn" type="button">原文</button>
     <button class="btn" id="themeBtn" type="button">浅色</button>
     <button class="btn primary" id="refreshBtn" type="button">立即刷新</button>
   </div>
@@ -27,17 +30,17 @@
 <div class="wrap">
   <div class="hero">
     <div>
-      <h2>事件 → 资产传导</h2>
-      <div class="hint">卡片按实时 intel-feeds 动态聚合关联事件。点击卡片可筛选下方矩阵。</div>
+      <h2 data-i18n="assetsHero">事件 → 资产传导</h2>
+      <div class="hint" data-i18n="assetsHint">卡片按实时 intel-feeds 动态聚合关联事件。点击卡片可筛选下方矩阵。</div>
     </div>
-    <button class="btn" id="resetGroup" type="button">显示全部资产组</button>
+    <button class="btn" id="resetGroup" type="button" data-i18n="resetGroup">显示全部资产组</button>
   </div>
-  <div class="disclaimer"><b>非投资建议。</b>本页仅汇总公开情报与规则/模型推断的可能传导路径，不构成买卖、持仓或风险管理建议。市场有风险，决策请独立判断。</div>
+  <div class="disclaimer"><b data-i18n="disclaimerTitle">非投资建议。</b><span data-i18n="disclaimerBody">本页仅汇总公开情报与规则/模型推断的可能传导路径，不构成买卖、持仓或风险管理建议。市场有风险，决策请独立判断。</span></div>
 
   <div class="asset-grid" id="assetGrid"></div>
 
   <div class="filters-row">
-    <input id="q" class="search" style="max-width:280px" placeholder="筛选事件 / 资产">
+    <input id="q" class="search" style="max-width:280px" data-i18n-placeholder="searchPh" placeholder="筛选事件 / 资产">
     <select id="domainFilter" class="filter" style="max-width:180px"></select>
     <span class="hint" id="matrixCount"></span>
   </div>
@@ -46,19 +49,19 @@
   <table class="matrix">
     <thead>
       <tr>
-        <th>地图热点</th>
-        <th>领域</th>
-        <th>事件</th>
-        <th>关联资产</th>
-        <th>方向</th>
-        <th>回跳</th>
+        <th data-i18n="mapHotspot">地图热点</th>
+        <th data-i18n="assetDomain">领域</th>
+        <th data-i18n="event">事件</th>
+        <th data-i18n="linkedAssets">关联资产</th>
+        <th data-i18n="direction">方向</th>
+        <th data-i18n="jumpBack">回跳</th>
       </tr>
     </thead>
     <tbody id="matrixBody"></tbody>
   </table>
   </div>
 </div>
-<div class="footer-note">点击矩阵行打开详情，可一键跳回 index.html?event=&lt;id&gt; · 每 10 分钟自动刷新</div>
+<div class="footer-note" data-i18n="footer">点击矩阵行打开详情，可一键跳回地图 · 每 10 分钟自动刷新</div>
 <div id="modal" class="modal hidden"></div>
 
 <script src="snapshot-data.js"></script>

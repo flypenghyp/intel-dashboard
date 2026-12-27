@@ -22,6 +22,7 @@
       if (ui.domain !== 'all' && it.domain !== ui.domain) return false;
       if (ui.region !== 'all' && it.region !== ui.region) return false;
       if (ui.signal !== 'all' && it.signal_level !== ui.signal) return false;
+      if (I.state.sourceFilter && it.source !== I.state.sourceFilter && it.source_name !== I.state.sourceFilter) return false;
       if (q) {
         var blob = [it.title, it.title_zh, it.summary, it.summary_zh, it.place, it.source_name, (it.financial_assets || []).join(' ')].join(' ').toLowerCase();
         if (blob.indexOf(q) < 0) return false;
@@ -170,34 +171,34 @@
 
   function itemCard(it) {
     var cls = 'item ' + (it.domain === 'cyber' ? 'cyber' : (it.domain === 'military' ? 'military' : (it.signal_level === 'high' ? 'highsig' : '')));
-    var ret = it.retention === 'permanent' ? '<span class="badge perm">永久保留</span>' : '<span class="badge exp">到期 ' + I.esc(it.expires_at || '180天') + '</span>';
+    var ret = it.retention === 'permanent' ? '<span class="badge perm">' + I.t('permanent') + '</span>' : '<span class="badge exp">' + I.t('expires') + ' ' + I.esc(it.expires_at || '180d') + '</span>';
     return '<article class="' + cls + '" data-id="' + I.esc(it.id) + '">' +
       '<div class="it-top"><span class="tag">#' + it.hotspot + '</span>' +
-      '<span class="tag">' + I.esc((I.DOMAIN_MAP[it.domain] || {}).zh || it.domain) + '</span>' +
+      '<span class="tag">' + I.esc(I.domainName(it.domain)) + '</span>' +
       '<span class="tag">' + I.esc(it.signal_level) + '</span>' +
       '<span>' + I.esc(it.source_name) + '</span><span>' + I.esc(I.ago(it.published_at)) + '</span>' + ret + '</div>' +
-      '<div class="it-title">' + I.esc(it.title_zh || it.title) + '</div>' +
-      '<div class="it-sum">' + I.esc((it.summary_zh || it.summary || '').slice(0, 140)) + '</div>' +
+      '<div class="it-title">' + I.esc(I.displayTitle(it)) + '</div>' +
+      '<div class="it-sum">' + I.esc((I.displaySummary(it) || '').slice(0, 140)) + '</div>' +
       '</article>';
   }
 
   function renderFeed(items) {
     var host = I.$('feed');
     var shown = Math.min(200, items.length);
-    I.$('feedCount').textContent = '显示 ' + shown + ' / ' + items.length + ' 条';
-    if (!items.length) { host.innerHTML = '<div class="hint">没有符合筛选的情报。</div>'; return; }
+    I.$('feedCount').textContent = I.t('showing') + ' ' + shown + ' / ' + items.length + ' ' + I.t('itemsUnit');
+    if (!items.length) { host.innerHTML = '<div class="hint">' + I.t('emptyFeed') + '</div>'; return; }
     host.innerHTML = items.slice(0, 200).map(itemCard).join('');
   }
 
   function renderTimeline() {
     var host = I.$('timeline');
     var list = (I.state.timeline && I.state.timeline.items) || [];
-    if (!list.length) { host.innerHTML = '<div class="hint">暂无时间链节点。</div>'; return; }
+    if (!list.length) { host.innerHTML = '<div class="hint">' + I.t('emptyTimeline') + '</div>'; return; }
     host.innerHTML = list.slice(0, 80).map(function (it) {
       return '<div class="tl-node" data-id="' + I.esc(it.id) + '"><div class="tl-time">' +
         I.esc((it.published_at || '').slice(5, 16).replace('T', ' ')) + '</div><div>' +
-        '<b>#' + it.hotspot + '</b> ' + I.esc(it.title_zh || it.title) +
-        (it.retention === 'permanent' ? ' <span class="badge perm">永久保留</span>' : ' <span class="badge exp">到期 ' + I.esc(it.expires_at || '') + '</span>') +
+        '<b>#' + it.hotspot + '</b> ' + I.esc(I.displayTitle(it)) +
+        (it.retention === 'permanent' ? ' <span class="badge perm">' + I.t('permanent') + '</span>' : ' <span class="badge exp">' + I.t('expires') + ' ' + I.esc(it.expires_at || '') + '</span>') +
         '</div></div>';
     }).join('');
   }
@@ -219,7 +220,22 @@
     renderFeed(items);
     renderTimeline();
     syncRegionZoomChips();
-    I.$('viewLabel').textContent = ui.view === 'timeline' ? '永久数据时间链 (timeline)' : '实时情报流 (latest)';
+    I.$('viewLabel').textContent = ui.view === 'timeline' ? I.t('viewTimeline') : I.t('viewLatest');
+    renderSourceFilter();
+    I.fillNav('index.html');
+    I.applyI18n();
+  }
+
+  function renderSourceFilter() {
+    var bar = I.$('sourceFilterBar');
+    if (!bar) return;
+    if (!I.state.sourceFilter) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+    var src = (I.state.sources || []).filter(function (s) { return s.id === I.state.sourceFilter || s.name === I.state.sourceFilter; })[0];
+    bar.classList.remove('hidden');
+    bar.innerHTML = '<span class="chip active">' + I.esc((src && src.name) || I.state.sourceFilter) + '</span>' +
+      '<button class="chip" type="button" id="clearSource">' + I.t('clearSource') + '</button>';
+    var btn = I.$('clearSource');
+    if (btn) btn.onclick = function () { I.state.sourceFilter = ''; renderAll(); };
   }
 
   function bindChips(id, attr, key) {
@@ -238,6 +254,7 @@
 
   function boot() {
     I.initTheme();
+    I.bootChrome();
     I.fillNav('index.html');
     modal = I.bindModal(I.$('modal'), function () {
       try {
@@ -264,7 +281,6 @@
       renderAll();
     });
     I.$('q').addEventListener('input', function () { ui.q = I.$('q').value; renderAll(); });
-    I.$('refreshBtn').addEventListener('click', function () { I.loadAll(); });
     I.syncThemeBtn(I.$('themeBtn'));
     I.$('themeBtn').addEventListener('click', function () {
       I.toggleTheme();

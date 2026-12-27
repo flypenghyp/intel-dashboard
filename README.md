@@ -10,9 +10,12 @@
 
 数据每 10 分钟从 `flypenghyp/intel-feeds` 拉取：
 
-1. `https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@main/data/latest.json`
-2. `https://raw.githubusercontent.com/flypenghyp/intel-feeds/main/data/latest.json`
-3. 本地 `snapshot-data.js`
+1. `https://raw.githubusercontent.com/flypenghyp/intel-feeds/main/data/latest.json?t=<timestamp>`
+2. 用 GitHub commit SHA 固定的 jsDelivr：`https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@<sha>/data/latest.json`
+3. `https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@main/data/latest.json?t=<timestamp>`
+4. 本地 `snapshot-data.js`
+
+页面提供多源信源面板、按地理位置自动选择的界面语言，以及原文/译文切换。
 
 `timeline.json` 使用同一回退链。若线上仍是旧字段，前端会推断领域、坐标与金融链接。
 

@@ -2,9 +2,11 @@
 (function (global) {
   'use strict';
 
-  var CDN = 'https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@main/data/';
+  var CDN_MAIN = 'https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@main/data/';
   var RAW = 'https://raw.githubusercontent.com/flypenghyp/intel-feeds/main/data/';
+  var GH_COMMIT = 'https://api.github.com/repos/flypenghyp/intel-feeds/commits/main';
   var REFRESH_MS = 10 * 60 * 1000;
+  var forceNonce = 0;
 
   var DOMAINS = [
     { id: 'cyber', zh: '网络安全', color: '#22d3ee' },
@@ -245,14 +247,18 @@
   function ago(s) {
     var d = parseT(s); if (!d) return '';
     var m = Math.floor((Date.now() - d.getTime()) / 60000);
-    if (m < 1) return '刚刚';
-    if (m < 60) return m + ' 分钟前';
-    if (m < 1440) return Math.floor(m / 60) + ' 小时前';
-    return Math.floor(m / 1440) + ' 天前';
+    if (m < 1) return t('justNow');
+    if (m < 60) return m + t('minutesAgo');
+    if (m < 1440) return Math.floor(m / 60) + t('hoursAgo');
+    return Math.floor(m / 1440) + t('daysAgo');
   }
   function fmtTime(s) {
     var d = parseT(s); if (!d) return s || '—';
-    return d.toISOString().replace('T', ' ').replace('.000Z', 'Z').replace('Z', ' UTC');
+    try {
+      return d.toLocaleString(i18n.lang || undefined, { hour12: false });
+    } catch (e) {
+      return d.toISOString().replace('T', ' ').replace('.000Z', 'Z').replace('Z', ' UTC');
+    }
   }
   function addDays(iso, days) {
     var d = parseT(iso) || new Date();
@@ -380,7 +386,7 @@
       return {
         impact: src.impact || '',
         direction: src.direction || '',
-        cross_domain: src.cross_domain || '',
+        cross_domain: Array.isArray(src.cross_domain) ? src.cross_domain.join(' / ') : (src.cross_domain || ''),
         action: src.action || ''
       };
     }
@@ -422,8 +428,8 @@
       signal_level: signal,
       retention: retention,
       expires_at: expires,
-      region: geo.region,
-      place: geo.place,
+      region: mapRegion(it.region || geo.region, geo.lat, geo.lng),
+      place: geo.place || it.place || '',
       lat: geo.lat,
       lng: geo.lng,
       financial_assets: assets,
@@ -454,19 +460,35 @@
       fresh: (payload && payload.fresh) || 0,
       ok_sources: (payload && payload.ok_sources) || 0,
       errors: (payload && payload.errors) || [],
+      sources_meta: (payload && payload.sources_meta) || null,
       items: items
     };
   }
 
-  function bust(url) {
-    var bucket = Math.floor(Date.now() / REFRESH_MS);
-    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + bucket;
+  function mapRegion(region, lat, lng) {
+    var raw = String(region || '').toLowerCase();
+    var table = {
+      'middle east': 'mideast', mideast: 'mideast',
+      'east asia': 'eastasia', 'south asia': 'eastasia', 'southeast asia': 'eastasia', eastasia: 'eastasia',
+      europe: 'europe',
+      'north america': 'namerica', namerica: 'namerica',
+      americas: 'latam_africa', africa: 'latam_africa', 'latin america': 'latam_africa', latam_africa: 'latam_africa',
+      oceania: 'oceania'
+    };
+    if (table[raw]) return table[raw];
+    if (lat != null && lng != null) return regionFromLatLng(lat, lng);
+    return 'all';
+  }
+
+  function withTs(url) {
+    var ts = forceNonce || Date.now();
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + ts;
   }
 
   function fetchJson(url, timeoutMs) {
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, timeoutMs || 12000);
-    return fetch(bust(url), { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+    return fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
@@ -474,12 +496,28 @@
       .finally(function () { clearTimeout(timer); });
   }
 
+  var cachedSha = '';
+  function githubSha() {
+    if (cachedSha) return Promise.resolve(cachedSha);
+    return fetchJson(withTs(GH_COMMIT), 8000).then(function (j) {
+      cachedSha = (j && j.sha) || '';
+      if (!cachedSha) throw new Error('no sha');
+      return cachedSha;
+    });
+  }
+
   function loadOne(file) {
-    return fetchJson(CDN + file).then(function (j) {
-      return { data: j, source: 'jsDelivr' };
+    return fetchJson(withTs(RAW + file)).then(function (j) {
+      return { data: j, source: 'GitHub Raw' };
     }).catch(function () {
-      return fetchJson(RAW + file).then(function (j) {
-        return { data: j, source: 'GitHub Raw' };
+      return githubSha().then(function (sha) {
+        return fetchJson('https://cdn.jsdelivr.net/gh/flypenghyp/intel-feeds@' + sha + '/data/' + file).then(function (j) {
+          return { data: j, source: 'jsDelivr@' + sha.slice(0, 7) };
+        });
+      });
+    }).catch(function () {
+      return fetchJson(withTs(CDN_MAIN + file)).then(function (j) {
+        return { data: j, source: 'jsDelivr@main' };
       });
     });
   }
@@ -514,6 +552,8 @@
   var state = {
     latest: null,
     timeline: null,
+    sources: [],
+    sourceFilter: '',
     status: { latest: '加载中', timeline: '加载中', mode: '' },
     listeners: [],
     timer: null
@@ -525,7 +565,12 @@
     });
   }
 
-  function loadAll() {
+  function loadAll(opts) {
+    opts = opts || {};
+    if (opts.force) {
+      forceNonce = Date.now();
+      cachedSha = '';
+    }
     state.status.mode = 'refreshing';
     var latestP = loadOne('latest.json').catch(function () { return null; });
     var timelineP = loadOne('timeline.json').catch(function () { return null; });
@@ -551,8 +596,11 @@
         state.status.timeline = 'timeline.json 未发布 · 高优条目暂代';
       }
       enrichLatestFromTimeline();
+      state.sources = buildSources(state.latest);
       state.status.mode = 'ready';
+      forceNonce = 0;
       emit();
+      scheduleTranslate();
       return state;
     }).catch(function (err) {
       var snap = snapshotBundle();
@@ -563,7 +611,9 @@
       state.status.latest = '本地快照';
       state.status.timeline = '本地快照';
       enrichLatestFromTimeline();
+      state.sources = buildSources(state.latest);
       state.status.mode = 'offline';
+      forceNonce = 0;
       state.status.error = String(err && err.message || err);
       emit();
       return state;
@@ -647,57 +697,63 @@
     var latest = state.latest || { items: [], generated_at: '' };
     var timeline = state.timeline || { items: [] };
     el.innerHTML =
-      '<span>生成 <b>' + esc(fmtTime(latest.generated_at) || '—') + '</b></span>' +
-      '<span>实时条目 <b>' + (latest.items || []).length + '</b></span>' +
-      '<span>永久时间链 <b>' + (timeline.items || []).length + '</b></span>' +
+      '<span>' + t('generated') + ' <b>' + esc(fmtTime(latest.generated_at) || '—') + '</b></span>' +
+      '<span>' + t('freshness') + ' <b>' + esc(ago(latest.generated_at) || '—') + '</b></span>' +
+      '<span>' + t('liveItems') + ' <b>' + (latest.items || []).length + '</b></span>' +
+      '<span>' + t('timelineItems') + ' <b>' + (timeline.items || []).length + '</b></span>' +
       '<span>latest：<b>' + esc(state.status.latest) + '</b></span>' +
       '<span>timeline：<b>' + esc(state.status.timeline) + '</b></span>';
+    var fresh = document.getElementById('freshStamp');
+    if (fresh) {
+      fresh.textContent = (fmtTime(latest.generated_at) || '—') + ' · ' + (ago(latest.generated_at) || '');
+    }
   }
 
   function modalHTML(it, opts) {
     opts = opts || {};
-    var title = it.title_zh || it.title;
-    var sum = it.summary_zh || it.summary;
-    var ai = it.ai_analysis || {};
+    var title = displayTitle(it);
+    var sum = displaySummary(it);
+    var ai = displayAI(it);
     var src = it.url && /^https?:/.test(it.url)
-      ? '<a href="' + esc(it.url) + '" target="_blank" rel="noopener">打开原文</a>' : '无链接';
+      ? '<a href="' + esc(it.url) + '" target="_blank" rel="noopener">' + t('openSource') + '</a>' : t('noLink');
     var ret = it.retention === 'permanent'
-      ? '<span class="badge perm">永久保留</span>'
-      : '<span class="badge exp">180天保留 · 到期 ' + esc(it.expires_at || '—') + '</span>';
+      ? '<span class="badge perm">' + t('permanent') + '</span>'
+      : '<span class="badge exp">' + t('retain180') + ' · ' + t('expires') + ' ' + esc(it.expires_at || '—') + '</span>';
     var jump = opts.jump === 'map'
-      ? '<a class="btn primary" href="index.html?event=' + encodeURIComponent(it.id) + '">跳转地图热点 #' + it.hotspot + '</a>'
-      : '<a class="btn primary" href="assets.html?event=' + encodeURIComponent(it.id) + '">查看金融市场传导</a>';
+      ? '<a class="btn primary" href="index.html?event=' + encodeURIComponent(it.id) + '">' + t('jumpMap') + ' #' + it.hotspot + '</a>'
+      : '<a class="btn primary" href="assets.html?event=' + encodeURIComponent(it.id) + '">' + t('jumpAssets') + '</a>';
     return '' +
       '<div class="modal-card" role="dialog" aria-modal="true">' +
-        '<button class="modal-x" type="button" aria-label="关闭">×</button>' +
-        '<div class="modal-kicker">热点 #' + it.hotspot + ' · ' + esc((DOMAIN_MAP[it.domain] || {}).zh || it.domain) +
-          ' · ' + esc(it.signal_level) + ' ' + ret + '</div>' +
+        '<button class="modal-x" type="button" aria-label="' + t('close') + '">×</button>' +
+        '<div class="modal-kicker">' + t('hotspot') + ' #' + it.hotspot + ' · ' + esc(domainName(it.domain)) +
+          ' · ' + esc(signalName(it.signal_level)) + ' ' + ret +
+          ' <button class="btn" type="button" data-toggle-original>' + (i18n.showOriginal ? t('showTranslated') : t('showOriginal')) + '</button></div>' +
         '<h2>' + esc(title) + '</h2>' +
-        (it.title_zh && it.title && it.title_zh !== it.title ? '<div class="orig">' + esc(it.title) + '</div>' : '') +
+        (!i18n.showOriginal && it.title && title !== it.title ? '<div class="orig">' + esc(it.title) + '</div>' : '') +
         '<div class="modal-meta">' + esc(it.source_name) + ' · ' + esc(fmtTime(it.published_at)) +
           ' · ' + esc(ago(it.published_at)) + ' · ' + src + '</div>' +
-        '<p class="modal-sum">' + esc(sum || '暂无摘要') + '</p>' +
+        '<p class="modal-sum">' + esc(sum || t('noSummary')) + '</p>' +
         '<div class="modal-grid">' +
-          '<div><h3>位置</h3><p>' + esc(it.place || '未定位') +
+          '<div><h3>' + t('location') + '</h3><p>' + esc(it.place || t('unlocated')) +
             (it.lat != null ? '（' + Number(it.lat).toFixed(2) + ', ' + Number(it.lng).toFixed(2) + '）' : '') +
             '</p></div>' +
-          '<div><h3>保留策略</h3><p>' + (it.retention === 'permanent' ? '永久保留' : ('常规条目，' + esc(it.expires_at || '') + ' 后到期')) + '</p></div>' +
+          '<div><h3>' + t('retention') + '</h3><p>' + (it.retention === 'permanent' ? t('permanent') : (t('regularItem') + '，' + esc(it.expires_at || '') + ' ' + t('expiresAfter'))) + '</p></div>' +
         '</div>' +
-        '<div class="ai-box"><h3>AI 深度分析</h3>' +
-          '<p><b>影响</b>：' + esc(ai.impact || '—') + '</p>' +
-          '<p><b>方向</b>：' + esc(ai.direction || '—') + '</p>' +
-          '<p><b>跨域</b>：' + esc(ai.cross_domain || '—') + '</p>' +
-          '<p><b>行动</b>：' + esc(ai.action || '—') + '</p>' +
-          (it.inferred ? '<p class="hint">当前源字段不完整，领域 / 坐标 / 金融链接由前端规则推断。</p>' : '') +
+        '<div class="ai-box"><h3>' + t('aiAnalysis') + '</h3>' +
+          '<p><b>' + t('impact') + '</b>：' + esc(ai.impact || '—') + '</p>' +
+          '<p><b>' + t('direction') + '</b>：' + esc(ai.direction || '—') + '</p>' +
+          '<p><b>' + t('crossDomain') + '</b>：' + esc(ai.cross_domain || '—') + '</p>' +
+          '<p><b>' + t('action') + '</b>：' + esc(ai.action || '—') + '</p>' +
+          (it.inferred ? '<p class="hint">' + t('inferredHint') + '</p>' : '') +
         '</div>' +
-        '<div class="fin-box"><h3>金融市场传导链</h3>' +
-          '<p>' + esc(it.financial_impact || '—') + '</p>' +
+        '<div class="fin-box"><h3>' + t('finChain') + '</h3>' +
+          '<p>' + esc(displayImpact(it) || '—') + '</p>' +
           '<div class="asset-pills">' + (it.financial_assets || []).map(function (a) {
             return '<span>' + esc(a) + '</span>';
           }).join('') + '</div>' +
         '</div>' +
         '<div class="modal-actions">' + jump +
-          '<a class="btn" href="domains.html?domain=' + encodeURIComponent(it.domain) + '">该领域列表</a>' +
+          '<a class="btn" href="domains.html?domain=' + encodeURIComponent(it.domain) + '">' + t('domainList') + '</a>' +
         '</div>' +
       '</div>';
   }
@@ -719,6 +775,19 @@
       open: function (it, opts) {
         host.innerHTML = modalHTML(it, opts);
         host.classList.remove('hidden');
+        host._last = { it: it, opts: opts };
+        var tog = host.querySelector('[data-toggle-original]');
+        if (tog) tog.addEventListener('click', function () {
+          setShowOriginal(!i18n.showOriginal);
+          host.innerHTML = modalHTML(it, opts);
+          host.classList.remove('hidden');
+          var tog2 = host.querySelector('[data-toggle-original]');
+          if (tog2) tog2.addEventListener('click', function () {
+            setShowOriginal(!i18n.showOriginal);
+            modalReopen(host);
+          });
+        });
+        ensureItemTranslation(it);
       },
       close: close
     };
@@ -727,7 +796,7 @@
   function syncThemeBtn(btn) {
     if (!btn) return;
     var light = document.documentElement.getAttribute('data-theme') === 'light';
-    btn.textContent = light ? '深色' : '浅色';
+    btn.textContent = light ? t('themeDark') : t('themeLight');
   }
 
   function mergeItems(primary, secondary) {
@@ -753,13 +822,16 @@
     var nav = document.querySelector('[data-intel-nav]');
     if (!nav) return;
     var links = [
-      ['index.html', '视角一 · 全球态势地图'],
-      ['assets.html', '视角二 · 金融市场影响与传导研判'],
-      ['domains.html', '九大领域']
+      ['index.html', t('navMap')],
+      ['assets.html', t('navAssets')],
+      ['domains.html', t('navDomains')]
     ];
     nav.innerHTML = links.map(function (x) {
       return '<a class="nav-link' + (active === x[0] ? ' on' : '') + '" href="' + x[0] + '">' + x[1] + '</a>';
-    }).join('');
+    }).join('') +
+      '<button class="nav-link" type="button" data-open-sources>' + t('navSources') + '</button>';
+    var srcBtn = nav.querySelector('[data-open-sources]');
+    if (srcBtn) srcBtn.addEventListener('click', openSourcesPanel);
   }
 
   global.Intel = {
@@ -787,6 +859,542 @@
     fillNav: fillNav,
     syncThemeBtn: syncThemeBtn,
     mergeItems: mergeItems,
+    t: t,
+    domainName: domainName,
+    displayTitle: displayTitle,
+    displaySummary: displaySummary,
+    applyI18n: applyI18n,
+    bootChrome: bootChrome,
+    openSourcesPanel: openSourcesPanel,
     onUpdate: function (fn) { state.listeners.push(fn); }
   };
+
+  function modalReopen(host) {
+    if (!host || !host._last) return;
+    var it = host._last.it, opts = host._last.opts;
+    host.innerHTML = modalHTML(it, opts);
+    host.classList.remove('hidden');
+    var tog = host.querySelector('[data-toggle-original]');
+    if (tog) tog.addEventListener('click', function () {
+      setShowOriginal(!i18n.showOriginal);
+      modalReopen(host);
+    });
+  }
+
+  var LANGS = [
+    { id: 'zh-CN', label: '简体中文' },
+    { id: 'zh-TW', label: '繁體中文' },
+    { id: 'en', label: 'English' },
+    { id: 'ja', label: '日本語' },
+    { id: 'ko', label: '한국어' },
+    { id: 'es', label: 'Español' },
+    { id: 'fr', label: 'Français' },
+    { id: 'ar', label: 'العربية' }
+  ];
+  var I18N = {
+    'zh-CN': {
+      brand: '全球态势感知', navMap: '视角一 · 全球态势地图', navAssets: '视角二 · 金融市场影响与传导研判',
+      navDomains: '九大领域', navSources: '多源信源 / Sources', refresh: '立即刷新', themeLight: '浅色', themeDark: '深色',
+      generated: '生成', freshness: '新鲜度', liveItems: '实时条目', timelineItems: '永久时间链',
+      justNow: '刚刚', minutesAgo: ' 分钟前', hoursAgo: ' 小时前', daysAgo: ' 天前',
+      connecting: '正在连接 intel-feeds…', viewLatest: '实时情报流 (latest)', viewTimeline: '永久数据时间链 (timeline)',
+      domains: '九大领域', all: '全部', domain_cyber: '网络安全', domain_military: '军事冲突', domain_ai: 'AI',
+      domain_tech: '科技', domain_finance: '金融', domain_resources: '资源', domain_weather: '天气',
+      domain_trade: '外贸', domain_supply: '供应链', region: '区域', region_all: '全球', region_mideast: '中东与红海',
+      region_eastasia: '东亚与印太', region_europe: '欧洲与俄乌', region_namerica: '北美',
+      region_latam_africa: '拉美与非洲', region_oceania: '大洋洲', signal: '信号级别', signal_high: '高优',
+      signal_medium: '中', signal_normal: '常规', keyword: '关键词', searchPh: '标题 / 地点 / 资产',
+      mapHint: '地图使用内联 SVG 矢量底图，不加载外部瓦片。', zoom: '区域缩放', highSignal: '高优信号',
+      otherDomains: '其他领域', feed: '情报流', timelineNodes: '时间链节点',
+      timelineHint: '常规条目显示 180 天到期日；时间链条目显示「永久保留」。',
+      emptyFeed: '没有符合筛选的情报。', emptyTimeline: '暂无时间链节点。', showing: '显示', itemsUnit: '条',
+      permanent: '永久保留', expires: '到期', retain180: '180天保留', openSource: '打开原文', noLink: '无链接',
+      noSummary: '暂无摘要', location: '位置', unlocated: '未定位', retention: '保留策略', regularItem: '常规条目',
+      expiresAfter: '后到期', aiAnalysis: 'AI 深度分析', impact: '影响', direction: '方向', crossDomain: '跨域',
+      action: '行动', inferredHint: '当前源字段不完整，领域 / 坐标 / 金融链接由前端规则推断。',
+      finChain: '金融市场传导链', jumpMap: '跳转地图热点', jumpAssets: '查看金融市场传导', domainList: '该领域列表',
+      hotspot: '热点', close: '关闭', showOriginal: '原文', showTranslated: '译文',
+      disclaimerTitle: '非投资建议。', disclaimerBody: '本页仅汇总公开情报与规则/模型推断的可能传导路径，不构成买卖、持仓或风险管理建议。市场有风险，决策请独立判断。',
+      assetsHero: '事件 → 资产传导', assetsHint: '卡片按实时 intel-feeds 动态聚合关联事件。点击卡片可筛选下方矩阵。',
+      resetGroup: '显示全部资产组', linkedEvents: '关联实时/时间链事件', noLinked: '暂无关联事件',
+      transmissions: '条传导', emptyMatrix: '没有符合筛选的传导记录。', mapHotspot: '地图热点', assetDomain: '领域',
+      event: '事件', linkedAssets: '关联资产', jumpBack: '回跳', allDomains: '全部领域',
+      domainFeed: '领域情报', emptyDomain: '该领域暂无条目。', sourcesTitle: '多源信息来源',
+      sourcesHint: '按领域分组。点击信源可筛选地图与情报流。', clearSource: '清除信源筛选',
+      statusOk: '正常', statusErr: '异常', sourceCount: '条', latestItem: '最新', autoLang: '自动',
+      originalMode: '原文', translatedMode: '译文', footer: '数据每 10 分钟自动刷新 · 优先 GitHub Raw · 非投资建议',
+      asset_cyberfin: '网络安全与金融基础设施风险', asset_oil: '原油与能源', asset_gold: '黄金与避险',
+      asset_fx: '外汇市场', asset_rates: '利率与债市', asset_equity: '全球主要股指',
+      asset_aisemi: 'AI 与半导体', asset_freight: '海运运价', asset_minerals: '关键矿产'
+    },
+    'zh-TW': {
+      brand: '全球態勢感知', navMap: '視角一 · 全球態勢地圖', navAssets: '視角二 · 金融市場影響與傳導研判',
+      navDomains: '九大領域', navSources: '多源信源 / Sources', refresh: '立即重新整理', themeLight: '淺色', themeDark: '深色',
+      generated: '產生', freshness: '新鮮度', liveItems: '即時條目', timelineItems: '永久時間鏈',
+      justNow: '剛剛', minutesAgo: ' 分鐘前', hoursAgo: ' 小時前', daysAgo: ' 天前',
+      connecting: '正在連線 intel-feeds…', viewLatest: '即時情報流 (latest)', viewTimeline: '永久資料時間鏈 (timeline)',
+      domains: '九大領域', all: '全部', domain_cyber: '網路安全', domain_military: '軍事衝突', domain_ai: 'AI',
+      domain_tech: '科技', domain_finance: '金融', domain_resources: '資源', domain_weather: '天氣',
+      domain_trade: '外貿', domain_supply: '供應鏈', region: '區域', region_all: '全球', region_mideast: '中東與紅海',
+      region_eastasia: '東亞與印太', region_europe: '歐洲與俄烏', region_namerica: '北美',
+      region_latam_africa: '拉美與非洲', region_oceania: '大洋洲', signal: '信號級別', signal_high: '高優',
+      signal_medium: '中', signal_normal: '常規', keyword: '關鍵詞', searchPh: '標題 / 地點 / 資產',
+      mapHint: '地圖使用內聯 SVG 向量底圖，不載入外部圖磚。', zoom: '區域縮放', highSignal: '高優信號',
+      otherDomains: '其他領域', feed: '情報流', timelineNodes: '時間鏈節點',
+      timelineHint: '常規條目顯示 180 天到期日；時間鏈條目顯示「永久保留」。',
+      emptyFeed: '沒有符合篩選的情報。', emptyTimeline: '暫無時間鏈節點。', showing: '顯示', itemsUnit: '條',
+      permanent: '永久保留', expires: '到期', retain180: '180天保留', openSource: '打開原文', noLink: '無連結',
+      noSummary: '暫無摘要', location: '位置', unlocated: '未定位', retention: '保留策略', regularItem: '常規條目',
+      expiresAfter: '後到期', aiAnalysis: 'AI 深度分析', impact: '影響', direction: '方向', crossDomain: '跨域',
+      action: '行動', inferredHint: '目前來源欄位不完整，領域 / 座標 / 金融連結由前端規則推斷。',
+      finChain: '金融市場傳導鏈', jumpMap: '跳轉地圖熱點', jumpAssets: '查看金融市場傳導', domainList: '該領域列表',
+      hotspot: '熱點', close: '關閉', showOriginal: '原文', showTranslated: '譯文',
+      disclaimerTitle: '非投資建議。', disclaimerBody: '本頁僅彙總公開情報與規則/模型推斷的可能傳導路徑，不構成買賣、持倉或風險管理建議。',
+      assetsHero: '事件 → 資產傳導', assetsHint: '卡片按即時資料聚合關聯事件。', resetGroup: '顯示全部資產組',
+      linkedEvents: '關聯即時/時間鏈事件', noLinked: '暫無關聯事件', transmissions: '條傳導',
+      emptyMatrix: '沒有符合篩選的傳導記錄。', mapHotspot: '地圖熱點', assetDomain: '領域', event: '事件',
+      linkedAssets: '關聯資產', jumpBack: '回跳', allDomains: '全部領域', domainFeed: '領域情報',
+      emptyDomain: '該領域暫無條目。', sourcesTitle: '多源資訊來源', sourcesHint: '按領域分組。點擊信源可篩選。',
+      clearSource: '清除信源篩選', statusOk: '正常', statusErr: '異常', sourceCount: '條', latestItem: '最新',
+      autoLang: '自動', originalMode: '原文', translatedMode: '譯文', footer: '資料每 10 分鐘自動刷新 · 非投資建議'
+    },
+    en: {
+      brand: 'Global Situation Room', navMap: 'View 1 · Global Situation Map', navAssets: 'View 2 · Financial Market Impact',
+      navDomains: 'Nine Domains', navSources: 'Sources', refresh: 'Refresh now', themeLight: 'Light', themeDark: 'Dark',
+      generated: 'Generated', freshness: 'Age', liveItems: 'Live items', timelineItems: 'Permanent timeline',
+      justNow: 'just now', minutesAgo: ' min ago', hoursAgo: ' h ago', daysAgo: ' d ago',
+      connecting: 'Connecting to intel-feeds…', viewLatest: 'Live feed (latest)', viewTimeline: 'Permanent timeline',
+      domains: 'Nine domains', all: 'All', domain_cyber: 'Cyber', domain_military: 'Military', domain_ai: 'AI',
+      domain_tech: 'Tech', domain_finance: 'Finance', domain_resources: 'Resources', domain_weather: 'Weather',
+      domain_trade: 'Trade', domain_supply: 'Supply chain', region: 'Region', region_all: 'World',
+      region_mideast: 'Middle East & Red Sea', region_eastasia: 'East Asia & Indo-Pacific',
+      region_europe: 'Europe & Russia-Ukraine', region_namerica: 'North America',
+      region_latam_africa: 'LatAm & Africa', region_oceania: 'Oceania', signal: 'Signal', signal_high: 'High',
+      signal_medium: 'Medium', signal_normal: 'Normal', keyword: 'Keyword', searchPh: 'Title / place / asset',
+      mapHint: 'Inline SVG vector map. No external tiles.', zoom: 'Region zoom', highSignal: 'High signal',
+      otherDomains: 'Other domains', feed: 'Feed', timelineNodes: 'Timeline nodes',
+      timelineHint: 'Regular items show a 180-day expiry; timeline items are marked permanent.',
+      emptyFeed: 'No items match the current filters.', emptyTimeline: 'No timeline nodes yet.',
+      showing: 'Showing', itemsUnit: 'items', permanent: 'Permanent', expires: 'Expires', retain180: '180-day retention',
+      openSource: 'Open source', noLink: 'No link', noSummary: 'No summary', location: 'Location', unlocated: 'Unlocated',
+      retention: 'Retention', regularItem: 'Regular item', expiresAfter: 'until expiry', aiAnalysis: 'AI analysis',
+      impact: 'Impact', direction: 'Direction', crossDomain: 'Cross-domain', action: 'Action',
+      inferredHint: 'Some fields were inferred on the client because the source payload was incomplete.',
+      finChain: 'Financial transmission', jumpMap: 'Open map hotspot', jumpAssets: 'Open financial transmission',
+      domainList: 'Domain list', hotspot: 'Hotspot', close: 'Close', showOriginal: 'Original', showTranslated: 'Translated',
+      disclaimerTitle: 'Not investment advice.', disclaimerBody: 'This page only aggregates public intelligence and inferred transmission paths. It is not a buy, sell, or risk-management recommendation.',
+      assetsHero: 'Event → asset transmission', assetsHint: 'Cards aggregate live linked events. Click a card to filter the matrix.',
+      resetGroup: 'Show all asset groups', linkedEvents: 'Linked live/timeline events', noLinked: 'No linked events',
+      transmissions: 'transmissions', emptyMatrix: 'No transmission rows match the filters.', mapHotspot: 'Map hotspot',
+      assetDomain: 'Domain', event: 'Event', linkedAssets: 'Linked assets', jumpBack: 'Jump', allDomains: 'All domains',
+      domainFeed: 'Domain feed', emptyDomain: 'No items in this domain.', sourcesTitle: 'Multi-source feeds',
+      sourcesHint: 'Grouped by domain. Click a source to filter the map and feed.', clearSource: 'Clear source filter',
+      statusOk: 'OK', statusErr: 'Error', sourceCount: 'items', latestItem: 'Latest', autoLang: 'auto',
+      originalMode: 'Original', translatedMode: 'Translated', footer: 'Auto-refresh every 10 minutes · GitHub Raw first · Not investment advice',
+      asset_cyberfin: 'Cyber and financial infrastructure risk', asset_oil: 'Crude oil and energy', asset_gold: 'Gold and safe havens',
+      asset_fx: 'FX market', asset_rates: 'Rates and bonds', asset_equity: 'Major equity indices',
+      asset_aisemi: 'AI and semiconductors', asset_freight: 'Shipping rates', asset_minerals: 'Critical minerals'
+    }
+  };
+    I18N.ja = Object.assign({}, I18N.en, {
+    location: '位置', retention: '保持方針', aiAnalysis: 'AI分析', impact: '影響', direction: '方向',
+    crossDomain: '横断領域', action: '行動', finChain: '金融市場への波及', unlocated: '位置不明',
+    brand: 'グローバル情勢', navMap: '視点1 · 世界情勢マップ', navAssets: '視点2 · 金融市場への影響',
+    navDomains: '9分野', navSources: '情報源', refresh: '今すぐ更新', themeLight: 'ライト', themeDark: 'ダーク',
+    generated: '生成', freshness: '経過', liveItems: '速報件数', timelineItems: '恒久タイムライン',
+    justNow: 'たった今', minutesAgo: ' 分前', hoursAgo: ' 時間前', daysAgo: ' 日前',
+    viewLatest: 'ライブフィード', viewTimeline: '恒久タイムライン', all: 'すべて',
+    domain_cyber: 'サイバー', domain_military: '軍事', domain_finance: '金融', domain_resources: '資源',
+    domain_weather: '気象', domain_trade: '貿易', domain_supply: '供給網', region: '地域', signal: '信号',
+    keyword: 'キーワード', feed: 'フィード', disclaimerTitle: '投資助言ではありません。',
+    showOriginal: '原文', showTranslated: '訳文', sourcesTitle: 'マルチソース', clearSource: '情報源フィルタ解除',
+    autoLang: '自動', footer: '10分ごとに自動更新 · 投資助言ではありません'
+  });
+  I18N.ko = Object.assign({}, I18N.en, {
+    brand: '글로벌 상황실', navMap: '보기 1 · 세계 상황 지도', navAssets: '보기 2 · 금융시장 영향',
+    navDomains: '9대 분야', navSources: '정보원', refresh: '지금 새로고침', themeLight: '라이트', themeDark: '다크',
+    generated: '생성', freshness: '경과', liveItems: '실시간 항목', timelineItems: '영구 타임라인',
+    justNow: '방금', minutesAgo: '분 전', hoursAgo: '시간 전', daysAgo: '일 전',
+    all: '전체', domain_cyber: '사이버', domain_military: '군사', domain_finance: '금융',
+    disclaimerTitle: '투자 권유가 아닙니다.', showOriginal: '원문', showTranslated: '번역',
+    sourcesTitle: '다중 정보원', clearSource: '정보원 필터 해제', autoLang: '자동',
+    footer: '10분마다 자동 새로고침 · 투자 권유 아님'
+  });
+  I18N.es = Object.assign({}, I18N.en, {
+    brand: 'Sala de situación global', navMap: 'Vista 1 · Mapa de situación', navAssets: 'Vista 2 · Impacto financiero',
+    navDomains: 'Nueve ámbitos', navSources: 'Fuentes', refresh: 'Actualizar ahora', themeLight: 'Claro', themeDark: 'Oscuro',
+    generated: 'Generado', freshness: 'Antigüedad', liveItems: 'Ítems en vivo', timelineItems: 'Línea permanente',
+    justNow: 'ahora', minutesAgo: ' min', hoursAgo: ' h', daysAgo: ' d', all: 'Todo',
+    domain_cyber: 'Ciber', domain_military: 'Militar', domain_finance: 'Finanzas',
+    disclaimerTitle: 'No es consejo de inversión.', showOriginal: 'Original', showTranslated: 'Traducido',
+    sourcesTitle: 'Fuentes múltiples', clearSource: 'Quitar filtro de fuente', autoLang: 'auto',
+    footer: 'Actualización cada 10 minutos · No es consejo de inversión'
+  });
+  I18N.fr = Object.assign({}, I18N.en, {
+    brand: 'Salle de situation mondiale', navMap: 'Vue 1 · Carte de situation', navAssets: 'Vue 2 · Impact financier',
+    navDomains: 'Neuf domaines', navSources: 'Sources', refresh: 'Actualiser', themeLight: 'Clair', themeDark: 'Sombre',
+    generated: 'Généré', freshness: 'Âge', liveItems: 'Éléments live', timelineItems: 'Chronologie permanente',
+    justNow: 'à l’instant', minutesAgo: ' min', hoursAgo: ' h', daysAgo: ' j', all: 'Tous',
+    domain_cyber: 'Cyber', domain_military: 'Militaire', domain_finance: 'Finance',
+    disclaimerTitle: 'Pas un conseil en investissement.', showOriginal: 'Original', showTranslated: 'Traduit',
+    sourcesTitle: 'Sources multiples', clearSource: 'Effacer le filtre source', autoLang: 'auto',
+    footer: 'Actualisation toutes les 10 minutes · Pas un conseil en investissement'
+  });
+    I18N.ar = Object.assign({}, I18N.en, {
+    location: 'الموقع', retention: 'سياسة الاحتفاظ', aiAnalysis: 'تحليل الذكاء الاصطناعي',
+    impact: 'الأثر', direction: 'الاتجاه', crossDomain: 'عبر المجالات', action: 'الإجراء',
+    finChain: 'انتقال الأثر المالي', unlocated: 'غير محدد',
+    disclaimerBody: 'تعرض هذه الصفحة معلومات عامة ومسارات انتقال مستنتجة فقط، وليست توصية بالشراء أو البيع.',
+    brand: 'غرفة الوضع العالمي', navMap: 'المنظور 1 · خريطة الوضع', navAssets: 'المنظور 2 · أثر الأسواق',
+    navDomains: 'المجالات التسعة', navSources: 'المصادر', refresh: 'تحديث الآن', themeLight: 'فاتح', themeDark: 'داكن',
+    generated: 'أُنشئ', freshness: 'العمر', liveItems: 'العناصر الحية', timelineItems: 'الجدول الدائم',
+    justNow: 'الآن', minutesAgo: ' د', hoursAgo: ' س', daysAgo: ' ي', all: 'الكل',
+    domain_cyber: 'سيبراني', domain_military: 'عسكري', domain_finance: 'مالية',
+    disclaimerTitle: 'ليست نصيحة استثمارية.', showOriginal: 'الأصل', showTranslated: 'المترجم',
+    sourcesTitle: 'مصادر متعددة', clearSource: 'مسح تصفية المصدر', autoLang: 'تلقائي',
+    footer: 'تحديث كل 10 دقائق · ليست نصيحة استثمارية'
+  });
+
+  var i18n = { lang: 'zh-CN', auto: true, showOriginal: false, country: '', tz: '' };
+
+  function t(key) {
+    var pack = I18N[i18n.lang] || I18N.en;
+    return pack[key] || I18N.en[key] || I18N['zh-CN'][key] || key;
+  }
+  function domainName(id) { return t('domain_' + id) || id; }
+  function signalName(id) { return t('signal_' + id) || id; }
+
+  function detectInstantLang() {
+    var tz = '';
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    i18n.tz = tz;
+    var langs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || 'en'];
+    var joined = langs.join(',').toLowerCase();
+    if (/zh-tw|zh-hk|zh-mo|zh-hant/.test(joined) || /Taipei|Hong_Kong|Macau/.test(tz)) return 'zh-TW';
+    if (/^zh/.test(joined) || /Shanghai|Chongqing|Urumqi|Harbin/.test(tz)) return 'zh-CN';
+    if (/^ja/.test(joined) || tz === 'Asia/Tokyo') return 'ja';
+    if (/^ko/.test(joined) || tz === 'Asia/Seoul') return 'ko';
+    if (/^es/.test(joined)) return 'es';
+    if (/^fr/.test(joined)) return 'fr';
+    if (/^ar/.test(joined)) return 'ar';
+    if (/^en/.test(joined)) return 'en';
+    return 'en';
+  }
+  function langFromCountry(cc) {
+    cc = String(cc || '').toUpperCase();
+    if (cc === 'CN' || cc === 'SG') return 'zh-CN';
+    if (cc === 'TW' || cc === 'HK' || cc === 'MO') return 'zh-TW';
+    if (cc === 'JP') return 'ja';
+    if (cc === 'KR') return 'ko';
+    if (['ES', 'MX', 'AR', 'CO', 'CL', 'PE', 'UY'].indexOf(cc) >= 0) return 'es';
+    if (['FR', 'BE', 'CH'].indexOf(cc) >= 0) return 'fr';
+    if (['AE', 'SA', 'EG', 'QA', 'KW', 'BH', 'OM'].indexOf(cc) >= 0) return 'ar';
+    return '';
+  }
+
+  function applyLang(lang, auto) {
+    if (!I18N[lang]) lang = 'en';
+    i18n.lang = lang;
+    i18n.auto = !!auto;
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    applyI18n();
+    renderLangBadge();
+    emit();
+    scheduleTranslate();
+  }
+  function setLangManual(lang) {
+    try {
+      localStorage.setItem('intel_lang', lang);
+      localStorage.setItem('intel_lang_manual', '1');
+    } catch (e) {}
+    applyLang(lang, false);
+  }
+  function setShowOriginal(on) {
+    i18n.showOriginal = !!on;
+    try { localStorage.setItem('intel_show_original', on ? '1' : '0'); } catch (e) {}
+    var btn = document.getElementById('origBtn');
+    if (btn) btn.textContent = on ? t('translatedMode') : t('originalMode');
+    emit();
+  }
+
+  function applyI18n() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function (el) {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-placeholder]'), function (el) {
+      el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder')));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-title]'), function (el) {
+      el.setAttribute('title', t(el.getAttribute('data-i18n-title')));
+    });
+    var refresh = document.getElementById('refreshBtn');
+    if (refresh) refresh.textContent = t('refresh');
+    var theme = document.getElementById('themeBtn');
+    if (theme) syncThemeBtn(theme);
+    var orig = document.getElementById('origBtn');
+    if (orig) orig.textContent = i18n.showOriginal ? t('translatedMode') : t('originalMode');
+  }
+
+  function renderLangBadge() {
+    var host = document.getElementById('langSwitch');
+    if (!host) return;
+    var label = (LANGS.filter(function (x) { return x.id === i18n.lang; })[0] || {}).label || i18n.lang;
+    host.innerHTML = '<span class="lang-badge">🌐 ' + esc(label) + (i18n.auto ? ' (' + t('autoLang') + ')' : '') +
+      (i18n.country ? ' · ' + esc(i18n.country) : '') + '</span>' +
+      '<select id="langSelect" aria-label="language">' + LANGS.map(function (x) {
+        return '<option value="' + x.id + '"' + (x.id === i18n.lang ? ' selected' : '') + '>' + x.label + '</option>';
+      }).join('') + '</select>';
+    var sel = document.getElementById('langSelect');
+    if (sel) sel.addEventListener('change', function () { setLangManual(sel.value); });
+  }
+
+  function geoLookup() {
+    function fromIpwho() {
+      return fetchJson('https://ipwho.is/', 2500).then(function (j) {
+        return j && (j.country_code || j.country);
+      });
+    }
+    function fromIpapi() {
+      return fetchJson('https://ipapi.co/json/', 2500).then(function (j) {
+        return j && j.country_code;
+      });
+    }
+    return fromIpwho().catch(fromIpapi).catch(function () { return ''; });
+  }
+
+  function bootI18n() {
+    var manual = false, saved = '';
+    try {
+      manual = localStorage.getItem('intel_lang_manual') === '1';
+      saved = localStorage.getItem('intel_lang') || '';
+      i18n.showOriginal = localStorage.getItem('intel_show_original') === '1';
+    } catch (e) {}
+    if (manual && saved) applyLang(saved, false);
+    else applyLang(detectInstantLang(), true);
+    if (!manual) {
+      geoLookup().then(function (cc) {
+        if (!cc) return;
+        i18n.country = String(cc).toUpperCase();
+        var mapped = langFromCountry(i18n.country);
+        if (mapped) applyLang(mapped, true);
+        else renderLangBadge();
+      });
+    }
+  }
+
+  function cacheKey(id, lang, field) { return 'intel_tr_' + id + '_' + lang + '_' + field; }
+  function readCache(id, lang, field) {
+    try { return localStorage.getItem(cacheKey(id, lang, field)); } catch (e) { return null; }
+  }
+  function writeCache(id, lang, field, val) {
+    try { localStorage.setItem(cacheKey(id, lang, field), val); } catch (e) {}
+  }
+
+  function displayTitle(it) {
+    if (!it) return '';
+    if (i18n.showOriginal) return it.title || it.title_zh || '';
+    if (i18n.lang === 'zh-CN' && it.title_zh) return it.title_zh;
+    var cached = readCache(it.id, i18n.lang, 'title');
+    if (cached) return cached;
+    if (i18n.lang === 'en') return it.title || it.title_zh || '';
+    return it.title_zh || it.title || '';
+  }
+  function displaySummary(it) {
+    if (!it) return '';
+    if (i18n.showOriginal) return it.summary || it.summary_zh || '';
+    if (i18n.lang === 'zh-CN' && it.summary_zh) return it.summary_zh;
+    var cached = readCache(it.id, i18n.lang, 'summary');
+    if (cached) return cached;
+    if (i18n.lang === 'en') return it.summary || it.summary_zh || '';
+    return it.summary_zh || it.summary || '';
+  }
+  function displayImpact(it) {
+    if (!it) return '';
+    if (i18n.showOriginal) return it.financial_impact || '';
+    var cached = readCache(it.id, i18n.lang, 'impact');
+    return cached || it.financial_impact || '';
+  }
+  function displayAI(it) {
+    var ai = (it && it.ai_analysis) || {};
+    if (i18n.showOriginal || i18n.lang === 'zh-CN') return ai;
+    return {
+      impact: readCache(it.id, i18n.lang, 'ai_impact') || ai.impact || '',
+      direction: ai.direction || '',
+      cross_domain: ai.cross_domain || '',
+      action: readCache(it.id, i18n.lang, 'ai_action') || ai.action || ''
+    };
+  }
+
+  var trQueue = [], trActive = 0;
+  function translateText(text, lang) {
+    if (!text) return Promise.resolve('');
+    var tl = lang === 'zh-CN' ? 'zh-CN' : (lang === 'zh-TW' ? 'zh-TW' : lang);
+    var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
+      encodeURIComponent(tl) + '&dt=t&q=' + encodeURIComponent(String(text).slice(0, 450));
+    return fetchJson(url, 6000).then(function (j) {
+      if (!j || !j[0]) return text;
+      return j[0].map(function (row) { return row && row[0] ? row[0] : ''; }).join('') || text;
+    }).catch(function () { return text; });
+  }
+  function pumpTranslate() {
+    while (trActive < 3 && trQueue.length) {
+      (function (job) {
+        trActive++;
+        translateText(job.text, job.lang).then(function (out) {
+          if (out) writeCache(job.id, job.lang, job.field, out);
+        }).then(function () {
+          trActive--;
+          if (!trQueue.length && trActive === 0) emit();
+          else pumpTranslate();
+        });
+      })(trQueue.shift());
+    }
+  }
+  function enqueueTranslate(it, field, text) {
+    if (!it || !text || i18n.showOriginal) return;
+    if (i18n.lang === 'zh-CN') return;
+    if (i18n.lang === 'en' && field !== 'ai_impact' && field !== 'ai_action' && field !== 'impact') return;
+    if (readCache(it.id, i18n.lang, field)) return;
+    trQueue.push({ id: it.id, lang: i18n.lang, field: field, text: text });
+  }
+  function ensureItemTranslation(it) {
+    if (!it) return;
+    enqueueTranslate(it, 'title', it.title || it.title_zh);
+    enqueueTranslate(it, 'summary', it.summary || it.summary_zh);
+    enqueueTranslate(it, 'impact', it.financial_impact);
+    if (it.ai_analysis) {
+      enqueueTranslate(it, 'ai_impact', it.ai_analysis.impact);
+      enqueueTranslate(it, 'ai_action', it.ai_analysis.action);
+    }
+    pumpTranslate();
+  }
+  function scheduleTranslate() {
+    var items = ((state.latest && state.latest.items) || []).slice(0, 80);
+    items.forEach(ensureItemTranslation);
+  }
+
+  function originOf(url) {
+    try { return new URL(url).origin; } catch (e) { return ''; }
+  }
+  function buildSources(latest) {
+    latest = latest || { items: [], errors: [], sources_meta: null };
+    var map = {};
+    function touch(key, name) {
+      if (!map[key]) map[key] = { id: key, name: name || key, domain: 'trade', count: 0, latest: '', url: '', status: 'ok', error: '' };
+      return map[key];
+    }
+    var meta = latest.sources_meta;
+    if (meta && typeof meta === 'object') {
+      var list = Array.isArray(meta) ? meta : Object.keys(meta).map(function (k) {
+        var row = meta[k] || {};
+        row.id = row.id || k;
+        return row;
+      });
+      list.forEach(function (row) {
+        var s = touch(row.id || row.source || row.name, row.name || row.source_name || row.id);
+        s.domain = row.domain || s.domain;
+        s.metaCount = row.count || row.items || 0;
+        s.latest = row.latest || row.latest_at || s.latest;
+        s.url = row.url || row.homepage || s.url;
+        s.status = row.status === 'error' || row.ok === false ? 'error' : 'ok';
+        s.error = row.error || '';
+      });
+    }
+    Object.keys(map).forEach(function (k) { map[k].count = 0; });
+    (latest.items || []).forEach(function (it) {
+      var s = touch(it.source || it.source_name, it.source_name || it.source);
+      s.count += 1;
+      if (it.published_at && (!s.latest || String(it.published_at) > String(s.latest))) s.latest = it.published_at;
+      if (!s.url) s.url = originOf(it.url);
+      s._domains = s._domains || {};
+      s._domains[it.domain] = (s._domains[it.domain] || 0) + 1;
+    });
+    (latest.errors || []).forEach(function (err) {
+      var name = String(err).split(':')[0].trim();
+      var found = null;
+      Object.keys(map).forEach(function (k) {
+        if (map[k].name === name || k === name) found = map[k];
+      });
+      var s = found || touch(name, name);
+      s.status = 'error';
+      s.error = String(err);
+    });
+    return Object.keys(map).map(function (k) {
+      var s = map[k];
+      if (s._domains) {
+        var best = s.domain, n = 0;
+        Object.keys(s._domains).forEach(function (d) {
+          if (s._domains[d] > n) { n = s._domains[d]; best = d; }
+        });
+        s.domain = best;
+      }
+      if (!s.latest && s.count) s.latest = latest.generated_at || '';
+      return s;
+    }).sort(function (a, b) { return b.count - a.count; });
+  }
+
+  function openSourcesPanel() {
+    var host = document.getElementById('sourcesPanel');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'sourcesPanel';
+      host.className = 'modal';
+      document.body.appendChild(host);
+      host.addEventListener('click', function (e) {
+        if (e.target === host || e.target.classList.contains('modal-x')) host.classList.add('hidden');
+        var row = e.target.closest('[data-source-id]');
+        if (row) {
+          state.sourceFilter = row.getAttribute('data-source-id');
+          host.classList.add('hidden');
+          emit();
+        }
+      });
+    }
+    var groups = {};
+    (state.sources || []).forEach(function (s) {
+      var d = s.domain || 'trade';
+      if (!groups[d]) groups[d] = [];
+      groups[d].push(s);
+    });
+    var html = '<div class="modal-card sources-card"><button class="modal-x" type="button">×</button>' +
+      '<h2>' + t('sourcesTitle') + '</h2><p class="hint">' + t('sourcesHint') + '</p>';
+    DOMAINS.forEach(function (d) {
+      var rows = groups[d.id] || [];
+      if (!rows.length) return;
+      html += '<h3>' + esc(domainName(d.id)) + ' · ' + rows.length + '</h3><div class="source-list">';
+      rows.forEach(function (s) {
+        html += '<div class="source-row" data-source-id="' + esc(s.id) + '">' +
+          '<div><b>' + esc(s.name) + '</b> <span class="tag">' + esc(domainName(s.domain)) + '</span> ' +
+          '<span class="badge ' + (s.status === 'error' ? 'exp' : 'perm') + '">' +
+          (s.status === 'error' ? t('statusErr') : t('statusOk')) + '</span></div>' +
+          '<div class="hint">' + s.count + ' ' + t('sourceCount') + ' · ' + t('latestItem') + ' ' +
+          esc(s.latest ? ago(s.latest) : '—') +
+          (s.url ? ' · <a href="' + esc(s.url) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + esc(s.url) + '</a>' : '') +
+          (s.error ? '<div class="hint">' + esc(s.error) + '</div>' : '') +
+          '</div></div>';
+      });
+      html += '</div>';
+    });
+    html += '</div>';
+    host.innerHTML = html;
+    host.classList.remove('hidden');
+  }
+
+  function bootChrome() {
+    var orig = document.getElementById('origBtn');
+    if (orig && !orig._bound) {
+      orig._bound = true;
+      orig.addEventListener('click', function () { setShowOriginal(!i18n.showOriginal); });
+    }
+    var refresh = document.getElementById('refreshBtn');
+    if (refresh && !refresh._forceBound) {
+      refresh._forceBound = true;
+      refresh.addEventListener('click', function () { loadAll({ force: true }); });
+    }
+    applyI18n();
+    renderLangBadge();
+  }
+
+  bootI18n();
 })(window);
