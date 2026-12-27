@@ -30,7 +30,7 @@
 
 <main class="layout">
   <aside class="panel left">
-    <div class="p-title" data-i18n="viewLatest">数据视图</div>
+    <div class="p-title" data-i18n="dataView">数据视图</div>
     <div class="chips">
       <button class="chip active" id="viewLatest" type="button" data-i18n="viewLatest">实时情报流 (latest)</button>
       <button class="chip" id="viewTimeline" type="button" data-i18n="viewTimeline">永久数据时间链 (timeline)</button>
@@ -74,7 +74,7 @@
   <section class="panel center">
     <div class="map-wrap">
       <div class="map-head">
-        <span id="viewLabel" data-i18n="viewLatest">实时情报流 (latest)</span>
+        <span id="viewLabel">实时情报流 (latest)</span>
         <span class="legend">
           <span><i class="lg cyber"></i><span data-i18n="domain_cyber">网络安全</span></span>
           <span><i class="lg military"></i><span data-i18n="domain_military">军事冲突</span></span>
@@ -112,9 +112,8 @@
 <div class="footer-note" data-i18n="footer">数据每 10 分钟自动刷新 · 优先 GitHub Raw · 非投资建议</div>
 <div id="modal" class="modal hidden"></div>
 
-<script src="world_map.js"></script>
-<script src="snapshot-data.js"></script>
-<script src="intel-core.js"></script>
-<script src="situation.js"></script>
+<script defer src="world_map.js"></script>
+<script defer src="intel-core.js"></script>
+<script defer src="situation.js"></script>
 </body>
 </html>

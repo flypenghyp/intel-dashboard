@@ -129,8 +129,21 @@
   }
 
   function load(force) {
-    state.loading = true;
-    render();
+    if (!force) {
+      var cached = I.readOpportunitiesCache && I.readOpportunitiesCache();
+      if (cached) {
+        state.loading = false;
+        state.data = cached;
+        state.source = '本地缓存';
+        render();
+      } else {
+        state.loading = true;
+        render();
+      }
+    } else {
+      state.loading = !state.data;
+      render();
+    }
     return I.loadOpportunities({ force: !!force }).then(function (res) {
       state.loading = false;
       state.data = res.ok ? res.data : null;

@@ -278,6 +278,7 @@
       ui.view = 'timeline';
       I.$('viewTimeline').classList.add('active');
       I.$('viewLatest').classList.remove('active');
+      if (I.loadTimelineSoon) I.loadTimelineSoon();
       renderAll();
     });
     I.$('q').addEventListener('input', function () { ui.q = I.$('q').value; renderAll(); });

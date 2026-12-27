@@ -557,6 +557,104 @@
     return { latest: { items: [] }, timeline: { items: [] } };
   }
 
+  function loadSnapshotScript() {
+    if (global.__INTEL_SNAPSHOT__) return Promise.resolve(snapshotBundle());
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'snapshot-data.js';
+      s.onload = function () { resolve(snapshotBundle()); };
+      s.onerror = function () { reject(new Error('snapshot failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function compactItem(it) {
+    return {
+      id: it.id, source: it.source, source_name: it.source_name,
+      title: it.title, title_zh: it.title_zh, url: it.url,
+      summary: String(it.summary || '').slice(0, 280),
+      summary_zh: String(it.summary_zh || '').slice(0, 280),
+      published_at: it.published_at, domain: it.domain, category_hint: it.category_hint,
+      score_hint: it.score_hint, signal_level: it.signal_level, retention: it.retention,
+      expires_at: it.expires_at, region: it.region, place: it.place, lat: it.lat, lng: it.lng,
+      financial_assets: it.financial_assets, financial_impact: it.financial_impact,
+      ai_analysis: it.ai_analysis, ai_enriched: it.ai_enriched
+    };
+  }
+
+  function writeLiveCache(key, payload, limit) {
+    if (!payload) return;
+    var list = Array.isArray(payload) ? payload : (payload.items || []);
+    var items = list.slice().sort(function (a, b) {
+      return String(b.published_at || '').localeCompare(String(a.published_at || ''));
+    }).slice(0, limit || 180).map(compactItem);
+    var packed = {
+      generated_at: payload.generated_at || '',
+      count: items.length,
+      fresh: payload.fresh || 0,
+      ok_sources: payload.ok_sources || 0,
+      errors: payload.errors || [],
+      sources_meta: payload.sources_meta || null,
+      items: items
+    };
+    try { localStorage.setItem(key, JSON.stringify(packed)); } catch (e) {
+      try {
+        packed.items = items.slice(0, 60);
+        packed.count = packed.items.length;
+        localStorage.setItem(key, JSON.stringify(packed));
+      } catch (e2) {}
+    }
+  }
+
+  function readLiveCache(key) {
+    try {
+      var raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function hydrateFeedCache() {
+    var latest = readLiveCache('intel_swr_latest');
+    if (!latest || !latest.items || !latest.items.length) return false;
+    state.latest = normalizePayload(latest, false);
+    state.status.latest = '本地缓存';
+    var timeline = readLiveCache('intel_swr_timeline');
+    if (timeline && timeline.items && timeline.items.length) {
+      state.timeline = normalizePayload(timeline, true);
+      state.status.timeline = '本地缓存';
+    } else {
+      state.timeline = deriveTimeline(state.latest);
+      state.status.timeline = '等待时间链';
+    }
+    enrichLatestFromTimeline();
+    state.sources = buildSources(state.latest);
+    state.status.mode = 'cached';
+    emit();
+    return true;
+  }
+
+  var timelineLoading = null;
+  function loadTimelineSoon() {
+    if (timelineLoading) return timelineLoading;
+    timelineLoading = loadOne('timeline.json').then(function (src) {
+      if (src && src.data && ((src.data.items && src.data.items.length) || Array.isArray(src.data))) {
+        state.timeline = normalizePayload(src.data, true);
+        state.status.timeline = src.source;
+        writeLiveCache('intel_swr_timeline', src.data, 120);
+      } else if (!state.timeline || !state.timeline.items || !state.timeline.items.length) {
+        state.timeline = deriveTimeline(state.latest || { items: [] });
+        state.status.timeline = 'timeline.json 未发布 · 高优条目暂代';
+      }
+      enrichLatestFromTimeline();
+      emit();
+      return state.timeline;
+    }).catch(function () {
+      timelineLoading = null;
+      return state.timeline;
+    });
+    return timelineLoading;
+  }
+
   function deriveTimeline(latestNorm) {
     var items = (latestNorm.items || []).filter(function (it) {
       return it.retention === 'permanent' || it.signal_level === 'high' || it.score_hint >= 60;
@@ -598,56 +696,65 @@
     if (opts.force) {
       forceNonce = Date.now();
       cachedSha = '';
+      timelineLoading = null;
     }
-    state.status.mode = 'refreshing';
+    var showingLive = !!(state.latest && state.latest.items && state.latest.items.length);
+    var hadCache = false;
+    if (!opts.force && !showingLive) hadCache = hydrateFeedCache();
+    else if (showingLive) hadCache = true;
+    if (opts.force || showingLive) timelineLoading = null;
+    state.status.mode = hadCache ? 'cached' : 'refreshing';
     emit();
-    var latestP = loadOne('latest.json').catch(function () { return null; });
-    var timelineP = loadOne('timeline.json').catch(function () { return null; });
-    return Promise.all([latestP, timelineP]).then(function (pair) {
-      var snap = snapshotBundle();
-      var latestSrc = pair[0];
-      var timelineSrc = pair[1];
+    return loadOne('latest.json').catch(function () { return null; }).then(function (latestSrc) {
       if (latestSrc && latestSrc.data) {
         state.latest = normalizePayload(latestSrc.data, false);
         state.status.latest = latestSrc.source;
-      } else {
+        writeLiveCache('intel_swr_latest', latestSrc.data, 220);
+        if (!state.timeline || state.status.timeline === '等待时间链' || state.status.timeline === '本地缓存') {
+          if (state.status.timeline !== '本地缓存') state.timeline = deriveTimeline(state.latest);
+        }
+        enrichLatestFromTimeline();
+        state.sources = buildSources(state.latest);
+        state.status.mode = 'ready';
+        forceNonce = 0;
+        emit();
+        scheduleTranslate();
+        state.refreshOk = true;
+        loadTimelineSoon();
+        return state;
+      }
+      if (hadCache || (state.latest && state.latest.items && state.latest.items.length)) {
+        state.status.mode = 'cached';
+        forceNonce = 0;
+        emit();
+        state.refreshOk = false;
+        return state;
+      }
+      return loadSnapshotScript().then(function (snap) {
         state.latest = normalizePayload(snap.latest || snap, false);
+        state.timeline = (snap.timeline && snap.timeline.items && snap.timeline.items.length)
+          ? normalizePayload(snap.timeline, true)
+          : deriveTimeline(state.latest);
         state.status.latest = '本地快照';
-      }
-      if (timelineSrc && timelineSrc.data && ((timelineSrc.data.items && timelineSrc.data.items.length) || Array.isArray(timelineSrc.data))) {
-        state.timeline = normalizePayload(timelineSrc.data, true);
-        state.status.timeline = timelineSrc.source;
-      } else if (snap.timeline && snap.timeline.items && snap.timeline.items.length) {
-        state.timeline = normalizePayload(snap.timeline, true);
         state.status.timeline = '本地快照';
-      } else {
-        state.timeline = deriveTimeline(state.latest);
-        state.status.timeline = 'timeline.json 未发布 · 高优条目暂代';
-      }
-      enrichLatestFromTimeline();
-      state.sources = buildSources(state.latest);
-      state.status.mode = 'ready';
-      forceNonce = 0;
-      emit();
-      scheduleTranslate();
-      state.refreshOk = !!(latestSrc && latestSrc.data);
-      return state;
-    }).catch(function (err) {
-      var snap = snapshotBundle();
-      state.latest = normalizePayload(snap.latest || snap, false);
-      state.timeline = (snap.timeline && snap.timeline.items && snap.timeline.items.length)
-        ? normalizePayload(snap.timeline, true)
-        : deriveTimeline(state.latest);
-      state.status.latest = '本地快照';
-      state.status.timeline = '本地快照';
-      enrichLatestFromTimeline();
-      state.sources = buildSources(state.latest);
-      state.status.mode = 'offline';
-      forceNonce = 0;
-      state.status.error = String(err && err.message || err);
-      emit();
-      state.refreshOk = false;
-      return state;
+        enrichLatestFromTimeline();
+        state.sources = buildSources(state.latest);
+        state.status.mode = 'offline';
+        forceNonce = 0;
+        emit();
+        state.refreshOk = false;
+        return state;
+      }).catch(function () {
+        state.latest = normalizePayload({ items: [] }, false);
+        state.timeline = { items: [], generated_at: '', count: 0 };
+        state.status.latest = '离线';
+        state.status.timeline = '离线';
+        state.status.mode = 'offline';
+        forceNonce = 0;
+        emit();
+        state.refreshOk = false;
+        return state;
+      });
     });
   }
 
@@ -900,6 +1007,8 @@
     translateText: translateText,
     translationBadge: translationBadge,
     loadOpportunities: loadOpportunities,
+    readOpportunitiesCache: readOpportunitiesCache,
+    loadTimelineSoon: loadTimelineSoon,
     applyI18n: applyI18n,
     bootChrome: bootChrome,
     setRefreshHandler: setRefreshHandler,
@@ -936,7 +1045,7 @@
       badgeTranslated: '译文', badgeOriginal: '原文', badgePending: '待译',
       generated: '生成', freshness: '新鲜度', liveItems: '实时条目', timelineItems: '永久时间链',
       justNow: '刚刚', minutesAgo: ' 分钟前', hoursAgo: ' 小时前', daysAgo: ' 天前',
-      connecting: '正在连接 intel-feeds…', viewLatest: '实时情报流 (latest)', viewTimeline: '永久数据时间链 (timeline)',
+      connecting: '正在连接 intel-feeds…', dataView: '数据视图', viewLatest: '实时情报流 (latest)', viewTimeline: '永久数据时间链 (timeline)',
       domains: '九大领域', all: '全部', domain_cyber: '网络安全', domain_military: '军事冲突', domain_ai: 'AI',
       domain_tech: '科技', domain_finance: '金融', domain_resources: '资源', domain_weather: '天气',
       domain_trade: '外贸', domain_supply: '供应链', region: '区域', region_all: '全球', region_mideast: '中东与红海',
@@ -979,7 +1088,7 @@
       badgeTranslated: '譯文', badgeOriginal: '原文',
       generated: '產生', freshness: '新鮮度', liveItems: '即時條目', timelineItems: '永久時間鏈',
       justNow: '剛剛', minutesAgo: ' 分鐘前', hoursAgo: ' 小時前', daysAgo: ' 天前',
-      connecting: '正在連線 intel-feeds…', viewLatest: '即時情報流 (latest)', viewTimeline: '永久資料時間鏈 (timeline)',
+      connecting: '正在連線 intel-feeds…', dataView: '資料視圖', viewLatest: '即時情報流 (latest)', viewTimeline: '永久資料時間鏈 (timeline)',
       domains: '九大領域', all: '全部', domain_cyber: '網路安全', domain_military: '軍事衝突', domain_ai: 'AI',
       domain_tech: '科技', domain_finance: '金融', domain_resources: '資源', domain_weather: '天氣',
       domain_trade: '外貿', domain_supply: '供應鏈', region: '區域', region_all: '全球', region_mideast: '中東與紅海',
@@ -1011,7 +1120,7 @@
       badgeTranslated: 'Translated', badgeOriginal: 'Original', badgePending: 'Pending',
       generated: 'Generated', freshness: 'Age', liveItems: 'Live items', timelineItems: 'Permanent timeline',
       justNow: 'just now', minutesAgo: ' min ago', hoursAgo: ' h ago', daysAgo: ' d ago',
-      connecting: 'Connecting to intel-feeds…', viewLatest: 'Live feed (latest)', viewTimeline: 'Permanent timeline',
+      connecting: 'Connecting to intel-feeds…', dataView: 'Data view', viewLatest: 'Live feed (latest)', viewTimeline: 'Permanent timeline',
       domains: 'Nine domains', all: 'All', domain_cyber: 'Cyber', domain_military: 'Military', domain_ai: 'AI',
       domain_tech: 'Tech', domain_finance: 'Finance', domain_resources: 'Resources', domain_weather: 'Weather',
       domain_trade: 'Trade', domain_supply: 'Supply chain', region: 'Region', region_all: 'World',
@@ -1398,11 +1507,18 @@
     }
     return loadOne('opportunities.json').then(function (res) {
       forceNonce = 0;
+      try { localStorage.setItem('intel_swr_opps', JSON.stringify(res.data || {})); } catch (e) {}
       return { ok: true, source: res.source, data: res.data || {} };
     }).catch(function () {
       forceNonce = 0;
+      var cached = readLiveCache('intel_swr_opps');
+      if (cached) return { ok: true, source: '本地缓存', data: cached, stale: true };
       return { ok: false, source: '', data: null };
     });
+  }
+
+  function readOpportunitiesCache() {
+    return readLiveCache('intel_swr_opps');
   }
 
   function originOf(url) {
