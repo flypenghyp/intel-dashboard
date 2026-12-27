@@ -215,6 +215,16 @@ html[dir="rtl"] .topbar, html[dir="rtl"] .layout{direction:rtl}
   .matrix th:nth-child(1),.matrix td:nth-child(1),
   .matrix th:nth-child(2),.matrix td:nth-child(2){white-space:nowrap; word-break:normal}
 }
+.refresh-toast{
+  position:fixed; right:16px; bottom:16px; z-index:90;
+  background:var(--panel); color:var(--txt); border:1px solid var(--accent);
+  border-radius:10px; padding:8px 12px; font-size:13px;
+  opacity:0; pointer-events:none; transform:translateY(6px); transition:opacity .15s, transform .15s;
+}
+.refresh-toast.show{opacity:1; transform:none}
+.refresh-toast.bad{border-color:var(--red)}
+#refreshBtn:disabled{opacity:.7; cursor:wait}
+
 @media (prefers-reduced-motion:reduce){
   .dot-live,.mk .pulse{animation:none !important}
 }

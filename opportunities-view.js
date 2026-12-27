@@ -131,11 +131,12 @@
   function load(force) {
     state.loading = true;
     render();
-    I.loadOpportunities({ force: !!force }).then(function (res) {
+    return I.loadOpportunities({ force: !!force }).then(function (res) {
       state.loading = false;
       state.data = res.ok ? res.data : null;
       state.source = res.source || '';
       render();
+      return res;
     });
   }
 
@@ -159,10 +160,9 @@
       render();
     });
     I.onUpdate(function () { render(); });
+    I.setRefreshHandler(function () { return load(true); });
     load(false);
     setInterval(function () { load(false); }, I.REFRESH_MS);
-    var refresh = I.$('refreshBtn');
-    if (refresh) refresh.addEventListener('click', function () { load(true); });
   }
 
   document.addEventListener('DOMContentLoaded', boot);
