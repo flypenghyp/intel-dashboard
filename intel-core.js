@@ -508,36 +508,84 @@
     });
   }
 
-  function stampOf(data) {
-    var t = data && data.generated_at ? Date.parse(data.generated_at) : 0;
+  function parseStamp(value) {
+    if (!value) return 0;
+    var t = Date.parse(String(value).replace(' ', 'T'));
     return isNaN(t) ? 0 : t;
   }
 
-  function raceFreshest(tasks) {
+  function maxItemStamp(list) {
+    var best = 0;
+    if (!Array.isArray(list)) return 0;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i] || {};
+      var t = parseStamp(it.published_at || it.fetched_at || it.updated_at || it.generated_at);
+      if (t > best) best = t;
+    }
+    return best;
+  }
+
+  /* Freshness key: generated_at on latest.json / timeline.json / opportunities.json.
+     Fallback when that field is missing: newest item published_at / fetched_at. */
+  function stampOf(data) {
+    if (!data) return 0;
+    if (Array.isArray(data)) return maxItemStamp(data);
+    var t = parseStamp(data.generated_at || data.updated_at || data.fetched_at);
+    if (t) return t;
+    var best = 0;
+    ['items', 'opportunities', 'vc_signals', 'community_projects', 'insights', 'launches', 'projects'].forEach(function (key) {
+      var s = maxItemStamp(data[key]);
+      if (s > best) best = s;
+    });
+    return best;
+  }
+
+  function knownStamp(statePayload, cachePayload) {
+    return Math.max(stampOf(statePayload), stampOf(cachePayload));
+  }
+
+  function canAccept(incoming, statePayload, cachePayload) {
+    var known = knownStamp(statePayload, cachePayload);
+    var inc = stampOf(incoming);
+    if (!known) return true;
+    if (!inc) return false;
+    return inc >= known;
+  }
+
+  function isBetterPayload(candidate, incumbent) {
+    if (!incumbent) return true;
+    return stampOf(candidate) > stampOf(incumbent);
+  }
+
+  function raceFirstThenUpgrade(tasks, onData) {
     return new Promise(function (resolve, reject) {
       var pending = tasks.length;
       var best = null;
-      var grace = null;
-      function finish() {
-        if (best) resolve(best);
-        else reject(new Error('all sources failed'));
+      function consider(res) {
+        if (!res || res.data == null) return;
+        if (!best) {
+          best = res;
+          if (typeof onData === 'function') onData(best);
+          return;
+        }
+        if (isBetterPayload(res.data, best.data)) {
+          best = res;
+          if (typeof onData === 'function') onData(best);
+        }
       }
       tasks.forEach(function (task) {
-        task.then(function (res) {
-          if (!best || stampOf(res.data) > stampOf(best.data)) best = res;
-          if (!grace) grace = setTimeout(finish, 700);
-        }).catch(function () {}).then(function () {
+        task.then(consider).catch(function () {}).then(function () {
           pending--;
           if (pending === 0) {
-            if (grace) clearTimeout(grace);
-            finish();
+            if (best) resolve(best);
+            else reject(new Error('all sources failed'));
           }
         });
       });
     });
   }
 
-  function loadOne(file) {
+  function loadOne(file, onData) {
     function from(base, timeoutMs, source) {
       return fetchJson(withTs(base + file), timeoutMs).then(function (j) {
         return { data: j, source: source };
@@ -552,7 +600,7 @@
         return { data: j, source: 'jsDelivr@' + sha.slice(0, 7) };
       });
     });
-    return raceFreshest([fastly, gcore, cdn, raw, pinned]);
+    return raceFirstThenUpgrade([fastly, gcore, cdn, raw, pinned], onData);
   }
 
   function snapshotBundle() {
@@ -588,7 +636,9 @@
   }
 
   function writeLiveCache(key, payload, limit) {
-    if (!payload) return;
+    if (!payload) return false;
+    var existing = readLiveCache(key);
+    if (existing && !canAccept(payload, existing, existing)) return false;
     var list = Array.isArray(payload) ? payload : (payload.items || []);
     var items = list.slice().sort(function (a, b) {
       return String(b.published_at || '').localeCompare(String(a.published_at || ''));
@@ -609,6 +659,7 @@
         localStorage.setItem(key, JSON.stringify(packed));
       } catch (e2) {}
     }
+    return true;
   }
 
   function readLiveCache(key) {
@@ -638,20 +689,35 @@
     return true;
   }
 
+  function applyTimelineSource(src) {
+    if (!src || !src.data) return false;
+    if (!((src.data.items && src.data.items.length) || Array.isArray(src.data))) return false;
+    var cached = readLiveCache('intel_swr_timeline');
+    if (!canAccept(src.data, state.timeline, cached)) return false;
+    state.timeline = normalizePayload(src.data, true);
+    state.status.timeline = src.source;
+    writeLiveCache('intel_swr_timeline', src.data, 120);
+    enrichLatestFromTimeline();
+    emit();
+    return true;
+  }
+
   var timelineLoading = null;
+  var timelineLoadSeq = 0;
   function loadTimelineSoon() {
     if (timelineLoading) return timelineLoading;
-    timelineLoading = loadOne('timeline.json').then(function (src) {
-      if (src && src.data && ((src.data.items && src.data.items.length) || Array.isArray(src.data))) {
-        state.timeline = normalizePayload(src.data, true);
-        state.status.timeline = src.source;
-        writeLiveCache('intel_swr_timeline', src.data, 120);
-      } else if (!state.timeline || !state.timeline.items || !state.timeline.items.length) {
+    var seq = ++timelineLoadSeq;
+    timelineLoading = loadOne('timeline.json', function (src) {
+      if (seq !== timelineLoadSeq) return;
+      applyTimelineSource(src);
+    }).then(function (src) {
+      if (seq !== timelineLoadSeq) return state.timeline;
+      if (!applyTimelineSource(src) && (!state.timeline || !state.timeline.items || !state.timeline.items.length)) {
         state.timeline = deriveTimeline(state.latest || { items: [] });
         state.status.timeline = 'timeline.json 未发布 · 高优条目暂代';
+        enrichLatestFromTimeline();
+        emit();
       }
-      enrichLatestFromTimeline();
-      emit();
       return state.timeline;
     }).catch(function () {
       timelineLoading = null;
@@ -683,6 +749,9 @@
   var state = {
     latest: null,
     timeline: null,
+    opportunities: null,
+    opportunitiesSource: '',
+    opportunitiesResult: null,
     sources: [],
     sourceFilter: '',
     status: { latest: '加载中', timeline: '加载中', mode: '' },
@@ -696,8 +765,28 @@
     });
   }
 
+  function applyLatestSource(latestSrc) {
+    if (!latestSrc || !latestSrc.data) return false;
+    var cached = readLiveCache('intel_swr_latest');
+    if (!canAccept(latestSrc.data, state.latest, cached)) return false;
+    state.latest = normalizePayload(latestSrc.data, false);
+    state.status.latest = latestSrc.source;
+    writeLiveCache('intel_swr_latest', latestSrc.data, 220);
+    if (!state.timeline || state.status.timeline === '等待时间链' || state.status.timeline === '本地缓存') {
+      if (state.status.timeline !== '本地缓存') state.timeline = deriveTimeline(state.latest);
+    }
+    enrichLatestFromTimeline();
+    state.sources = buildSources(state.latest);
+    state.status.mode = 'ready';
+    emit();
+    scheduleTranslate();
+    return true;
+  }
+
+  var latestLoadSeq = 0;
   function loadAll(opts) {
     opts = opts || {};
+    var seq = ++latestLoadSeq;
     if (opts.force) {
       forceNonce = Date.now();
       cachedSha = '';
@@ -710,29 +799,30 @@
     if (opts.force || showingLive) timelineLoading = null;
     state.status.mode = hadCache ? 'cached' : 'refreshing';
     emit();
-    return loadOne('latest.json').catch(function () { return null; }).then(function (latestSrc) {
-      if (latestSrc && latestSrc.data) {
-        state.latest = normalizePayload(latestSrc.data, false);
-        state.status.latest = latestSrc.source;
-        writeLiveCache('intel_swr_latest', latestSrc.data, 220);
-        if (!state.timeline || state.status.timeline === '等待时间链' || state.status.timeline === '本地缓存') {
-          if (state.status.timeline !== '本地缓存') state.timeline = deriveTimeline(state.latest);
-        }
-        enrichLatestFromTimeline();
-        state.sources = buildSources(state.latest);
-        state.status.mode = 'ready';
+    var painted = false;
+    return loadOne('latest.json', function (latestSrc) {
+      if (seq !== latestLoadSeq) return;
+      if (applyLatestSource(latestSrc)) {
+        painted = true;
         forceNonce = 0;
-        emit();
-        scheduleTranslate();
+        state.refreshOk = true;
+        loadTimelineSoon();
+      }
+    }).catch(function () { return null; }).then(function (latestSrc) {
+      if (seq !== latestLoadSeq) return state;
+      if (latestSrc && latestSrc.data && applyLatestSource(latestSrc)) {
+        painted = true;
+        forceNonce = 0;
         state.refreshOk = true;
         loadTimelineSoon();
         return state;
       }
-      if (hadCache || (state.latest && state.latest.items && state.latest.items.length)) {
-        state.status.mode = 'cached';
+      if (painted || hadCache || (state.latest && state.latest.items && state.latest.items.length)) {
+        if (!painted) state.status.mode = 'cached';
         forceNonce = 0;
         emit();
-        state.refreshOk = false;
+        state.refreshOk = painted || !!(state.latest && state.latest.items && state.latest.items.length);
+        loadTimelineSoon();
         return state;
       }
       return loadSnapshotScript().then(function (snap) {
@@ -993,6 +1083,7 @@
     ago: ago,
     fmtTime: fmtTime,
     qs: qs,
+    feedStamp: stampOf,
     loadAll: loadAll,
     startAutoRefresh: startAutoRefresh,
     findById: findById,
@@ -1504,20 +1595,67 @@
     setTimeout(function () { translateScheduled = false; }, 1500);
   }
 
+  function writeOpportunitiesCache(data) {
+    var cached = readLiveCache('intel_swr_opps');
+    if (cached && !canAccept(data, cached, cached)) return cached;
+    try { localStorage.setItem('intel_swr_opps', JSON.stringify(data || {})); } catch (e) {}
+    return data;
+  }
+
+  function applyOpportunitiesSource(res) {
+    if (!res || !res.data) return null;
+    var cached = readLiveCache('intel_swr_opps');
+    if (!canAccept(res.data, state.opportunities, cached)) {
+      var keep = state.opportunities || cached;
+      if (!keep) return null;
+      var kept = { ok: true, source: state.opportunitiesSource || '本地缓存', data: keep, stale: true };
+      state.opportunities = keep;
+      state.opportunitiesSource = kept.source;
+      state.opportunitiesResult = kept;
+      emit();
+      return kept;
+    }
+    var stored = writeOpportunitiesCache(res.data || {});
+    var applied = { ok: true, source: res.source, data: stored || res.data || {} };
+    state.opportunities = applied.data;
+    state.opportunitiesSource = applied.source;
+    state.opportunitiesResult = applied;
+    emit();
+    return applied;
+  }
+
+  var opportunitiesLoadSeq = 0;
   function loadOpportunities(opts) {
     opts = opts || {};
+    var seq = ++opportunitiesLoadSeq;
     if (opts.force) {
       forceNonce = Date.now();
       cachedSha = '';
     }
-    return loadOne('opportunities.json').then(function (res) {
+    var cached = readLiveCache('intel_swr_opps');
+    if (cached && !state.opportunities) {
+      state.opportunities = cached;
+      state.opportunitiesSource = '本地缓存';
+      state.opportunitiesResult = { ok: true, source: '本地缓存', data: cached, stale: true };
+    }
+    return loadOne('opportunities.json', function (res) {
+      if (seq !== opportunitiesLoadSeq) return;
+      applyOpportunitiesSource(res);
+    }).then(function (res) {
+      if (seq !== opportunitiesLoadSeq) return state.opportunitiesResult;
       forceNonce = 0;
-      try { localStorage.setItem('intel_swr_opps', JSON.stringify(res.data || {})); } catch (e) {}
-      return { ok: true, source: res.source, data: res.data || {} };
+      return applyOpportunitiesSource(res) || state.opportunitiesResult || { ok: false, source: '', data: null };
     }).catch(function () {
       forceNonce = 0;
-      var cached = readLiveCache('intel_swr_opps');
-      if (cached) return { ok: true, source: '本地缓存', data: cached, stale: true };
+      var fallback = readLiveCache('intel_swr_opps');
+      if (fallback) {
+        var cachedRes = { ok: true, source: '本地缓存', data: fallback, stale: true };
+        state.opportunities = fallback;
+        state.opportunitiesSource = '本地缓存';
+        state.opportunitiesResult = cachedRes;
+        emit();
+        return cachedRes;
+      }
       return { ok: false, source: '', data: null };
     });
   }

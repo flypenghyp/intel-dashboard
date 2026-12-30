@@ -172,7 +172,19 @@
       state.platform = b.getAttribute('data-platform');
       render();
     });
-    I.onUpdate(function () { render(); });
+    I.onUpdate(function () {
+      var next = I.state.opportunitiesResult;
+      if (next && next.ok && next.data) {
+        var curStamp = I.feedStamp ? I.feedStamp(state.data) : 0;
+        var nextStamp = I.feedStamp ? I.feedStamp(next.data) : 0;
+        if (!state.data || !curStamp || nextStamp >= curStamp) {
+          state.loading = false;
+          state.data = next.data;
+          state.source = next.source || state.source;
+        }
+      }
+      render();
+    });
     I.setRefreshHandler(function () { return load(true); });
     load(false);
     setInterval(function () { load(false); }, I.REFRESH_MS);
